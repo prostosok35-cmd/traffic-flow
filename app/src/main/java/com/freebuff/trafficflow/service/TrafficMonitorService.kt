@@ -1,0 +1,204 @@
+package com.freebuff.trafficflow.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import com.freebuff.trafficflow.MainActivity
+import com.freebuff.trafficflow.R
+import com.freebuff.trafficflow.data.TrafficRepository
+import com.freebuff.trafficflow.data.UsageTotals
+import com.freebuff.trafficflow.ui.formatBytes
+import com.freebuff.trafficflow.ui.formatSpeed
+import com.freebuff.trafficflow.ui.tierAccentArgb
+import com.freebuff.trafficflow.ui.overlay.TrafficBubble
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+
+/**
+ * Keeps live numbers outside the app: a floating pill and the status bar card.
+ */
+class TrafficMonitorService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private lateinit var repository: TrafficRepository
+    private val notificationManager by lazy {
+        getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    }
+
+    private var bubble: TrafficBubble? = null
+    private var totals = UsageTotals()
+    private var lastTotalsRefresh = 0L
+    private var speedMbps = 0f
+    private var tickJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        repository = TrafficRepository(applicationContext)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(NOTIFICATION_ID, buildNotification("0.0", quiet = true))
+        applyOverlay()
+        if (tickJob == null) {
+            tickJob = scope.launch {
+                while (isActive) {
+                    tick()
+                    delay(1000L)
+                }
+            }
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        tickJob?.cancel()
+        scope.cancel()
+        bubble?.remove()
+        bubble = null
+        super.onDestroy()
+    }
+
+    private fun applyOverlay() {
+        val wantsOverlay = repository.overlayEnabled
+        if (!wantsOverlay || !Settings.canDrawOverlays(this)) {
+            bubble?.remove()
+            return
+        }
+        if (bubble == null) {
+            bubble = TrafficBubble(
+                context = this,
+                onTap = { openApp() },
+                onMoved = { x, y ->
+                    repository.overlayX = x
+                    repository.overlayY = y
+                }
+            ).also { it.place(repository.overlayX, repository.overlayY) }
+        }
+        bubble?.show()
+    }
+
+    private fun tick() {
+        val sample = repository.sample()
+        speedMbps = sample.totalBytesPerSec / 125_000f
+        if (System.currentTimeMillis() - lastTotalsRefresh > 15_000L) {
+            lastTotalsRefresh = System.currentTimeMillis()
+            scope.launch {
+                totals = withContext(Dispatchers.IO) {
+                    if (repository.hasUsageAccess()) repository.todayTotals() else UsageTotals()
+                }
+            }
+        }
+        updateBubble()
+        updateNotification()
+    }
+
+    private fun updateBubble() {
+        val view = bubble ?: return
+        val mode = repository.overlayMode
+        view.showSpeedOnly(mode != 2)
+        view.showDetailOnly(mode != 1)
+        val detail = when {
+            mode == 1 -> ""
+            !repository.hasUsageAccess() -> "нет доступа к статистике"
+            else -> "сегодня ${formatBytes(totals.totalBytes)}"
+        }
+        view.update(
+            speed = "${formatSpeed(speedMbps)} Мбит/с",
+            detail = detail,
+            accent = tierAccentArgb(speedMbps)
+        )
+    }
+
+    private fun updateNotification() {
+        val quiet = !repository.notificationEnabled
+        val title = if (quiet) "Traffic Flow работает" else "${formatSpeed(speedMbps)} Мбит/с"
+        val text = if (quiet) {
+            "Счётчик идёт в фоне. Откройте приложение, чтобы включить живые цифры в шторке."
+        } else {
+            "Сегодня ${formatBytes(totals.totalBytes)} · Wi-Fi ${formatBytes(totals.wifiBytes)} · Моб. ${formatBytes(totals.mobileBytes)}"
+        }
+        runCatching {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(title, quiet, text))
+        }
+    }
+
+    private fun buildNotification(
+        title: String,
+        quiet: Boolean,
+        text: String = "Готовлю цифры…"
+    ): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_flow)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setPriority(if (quiet) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_LOW)
+            .setColor(0xFF4EF2E2.toInt())
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(open)
+            .build()
+    }
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Живой счётчик",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Скорость и трафик за день в шторке"
+            setShowBadge(false)
+        }
+        notificationManager.createNotificationChannel(channel)
+    }
+
+    private fun openApp() {
+        val intent = Intent(this, MainActivity::class.java).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        )
+        runCatching { startActivity(intent) }
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "traffic_flow_live"
+        private const val NOTIFICATION_ID = 4211
+
+        fun start(context: Context) {
+            val intent = Intent(context, TrafficMonitorService::class.java)
+            runCatching { context.startForegroundService(intent) }
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, TrafficMonitorService::class.java)) }
+        }
+    }
+}
