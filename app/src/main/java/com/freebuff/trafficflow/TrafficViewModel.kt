@@ -1,0 +1,145 @@
+package com.freebuff.trafficflow
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.freebuff.trafficflow.data.AppUsage
+import com.freebuff.trafficflow.data.SpeedTier
+import com.freebuff.trafficflow.data.TrafficRepository
+import com.freebuff.trafficflow.data.UsageTotals
+import com.freebuff.trafficflow.data.speedTierFor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class DashboardState(
+    val mbps: Float = 0f,
+    val rxMbps: Float = 0f,
+    val txMbps: Float = 0f,
+    val history: List<Float> = List(HistorySize) { 0f },
+    val peakMbps: Float = 0f,
+    val sessionBytes: Long = 0L,
+    val totals: UsageTotals = UsageTotals(),
+    val apps: List<AppUsage> = emptyList(),
+    val hasAccess: Boolean = false,
+    val quotaBytes: Long = 5L * 1024L * 1024L * 1024L,
+    val tier: SpeedTier = SpeedTier.IDLE,
+    val recordMbps: Float = 0f,
+    val showOnboarding: Boolean = false,
+    val overlayEnabled: Boolean = false,
+    val notificationEnabled: Boolean = true,
+    val overlayMode: Int = 0
+)
+
+const val HistorySize = 60
+
+class TrafficViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repository = TrafficRepository(application)
+
+    private val _state = MutableStateFlow(DashboardState())
+    val state: StateFlow<DashboardState> = _state.asStateFlow()
+
+    private var lastUsageRefresh: Long = 0L
+
+    init {
+        _state.update {
+            it.copy(
+                hasAccess = repository.hasUsageAccess(),
+                quotaBytes = repository.quotaBytes,
+                recordMbps = repository.recordMbps,
+                showOnboarding = !repository.onboardingSeen,
+                overlayEnabled = repository.overlayEnabled,
+                notificationEnabled = repository.notificationEnabled,
+                overlayMode = repository.overlayMode
+            )
+        }
+        viewModelScope.launch {
+            while (isActive) {
+                val sample = repository.sample()
+                val mbps = sample.totalBytesPerSec / 125_000f
+                if (mbps > repository.recordMbps) {
+                    repository.recordMbps = mbps
+                }
+                _state.update { current ->
+                    val history = (current.history + mbps).takeLast(HistorySize)
+                    current.copy(
+                        mbps = mbps,
+                        rxMbps = sample.rxBytesPerSec / 125_000f,
+                        txMbps = sample.txBytesPerSec / 125_000f,
+                        history = history,
+                        peakMbps = maxOf(current.peakMbps, mbps),
+                        sessionBytes = current.sessionBytes + sample.totalBytesPerSec,
+                        tier = speedTierFor(mbps),
+                        recordMbps = maxOf(current.recordMbps, mbps)
+                    )
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastUsageRefresh > 20_000L) {
+                    refreshUsage()
+                }
+                delay(1000L)
+            }
+        }
+        refreshUsage()
+    }
+
+    fun refreshUsage() {
+        lastUsageRefresh = System.currentTimeMillis()
+        viewModelScope.launch {
+            val hasAccess = repository.hasUsageAccess()
+            if (!hasAccess) {
+                _state.update { it.copy(hasAccess = false) }
+                return@launch
+            }
+            val totals = withContext(Dispatchers.IO) { repository.todayTotals() }
+            val apps = withContext(Dispatchers.IO) { repository.topApps(6) }
+            _state.update {
+                it.copy(
+                    hasAccess = true,
+                    totals = totals,
+                    apps = apps,
+                    quotaBytes = repository.quotaBytes
+                )
+            }
+        }
+    }
+
+    fun setQuota(bytes: Long) {
+        repository.quotaBytes = bytes
+        _state.update { it.copy(quotaBytes = bytes) }
+    }
+
+    fun setOverlayEnabled(enabled: Boolean) {
+        repository.overlayEnabled = enabled
+        _state.update { it.copy(overlayEnabled = enabled) }
+    }
+
+    fun setNotificationEnabled(enabled: Boolean) {
+        repository.notificationEnabled = enabled
+        _state.update { it.copy(notificationEnabled = enabled) }
+    }
+
+    fun setOverlayMode(mode: Int) {
+        repository.overlayMode = mode
+        _state.update { it.copy(overlayMode = mode) }
+    }
+
+    fun dismissOnboarding() {
+        repository.onboardingSeen = true
+        _state.update { it.copy(showOnboarding = false) }
+    }
+
+    fun onResume() {
+        viewModelScope.launch {
+            _state.update { it.copy(hasAccess = repository.hasUsageAccess()) }
+            refreshUsage()
+        }
+    }
+}
