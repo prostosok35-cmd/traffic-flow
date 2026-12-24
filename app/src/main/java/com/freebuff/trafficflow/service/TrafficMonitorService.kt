@@ -112,11 +112,12 @@ class TrafficMonitorService : Service() {
     private suspend fun tick() {
         val sample = repository.sample()
         speedMbps = sample.totalBytesPerSec / 125_000f
+        repository.updatePeak(speedMbps)
         if (System.currentTimeMillis() - lastTotalsRefresh > 15_000L) {
             lastTotalsRefresh = System.currentTimeMillis()
             scope.launch {
                 totals = withContext(Dispatchers.IO) {
-                    if (repository.hasUsageAccess()) repository.todayTotals() else UsageTotals()
+                    if (repository.hasUsageAccess()) repository.monthTotals() else UsageTotals()
                 }
             }
         }
@@ -136,7 +137,7 @@ class TrafficMonitorService : Service() {
         val detail = when {
             mode == 1 -> tempText ?: ""
             !repository.hasUsageAccess() -> "нет доступа к статистике"
-            else -> listOfNotNull("сегодня ${formatBytes(totals.totalBytes)}", tempText)
+            else -> listOfNotNull("за месяц ${formatBytes(totals.totalBytes)}", tempText)
                 .joinToString(" · ")
         }
         view.showSpeedOnly(mode != 2)
@@ -156,7 +157,7 @@ class TrafficMonitorService : Service() {
             "Счётчик идёт в фоне. Откройте приложение, чтобы включить живые цифры в шторке."
         } else {
             listOfNotNull(
-                "Сегодня ${formatBytes(totals.totalBytes)}",
+                "За месяц ${formatBytes(totals.totalBytes)}",
                 "Wi-Fi ${formatBytes(totals.wifiBytes)}",
                 "Моб. ${formatBytes(totals.mobileBytes)}",
                 tempText
@@ -208,7 +209,7 @@ class TrafficMonitorService : Service() {
             "Живой счётчик",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Скорость и трафик за день в шторке"
+            description = "Скорость и трафик за месяц в шторке"
             setShowBadge(false)
         }
         notificationManager.createNotificationChannel(channel)
