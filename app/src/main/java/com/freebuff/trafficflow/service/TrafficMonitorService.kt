@@ -59,7 +59,15 @@ class TrafficMonitorService : Service() {
         if (intent?.action == ACTION_TOGGLE_TEMP) {
             repository.showTemperature = !repository.showTemperature
         }
-        startForeground(NOTIFICATION_ID, buildNotification("0.0", quiet = true))
+        if (!repository.overlayEnabled && !repository.notificationEnabled) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val quiet = !repository.notificationEnabled
+        startForeground(
+            NOTIFICATION_ID,
+            buildNotification("${formatSpeed(speedMbps)} Мбит/с", quiet = quiet)
+        )
         applyOverlay()
         if (tickJob == null) {
             tickJob = scope.launch {
@@ -101,7 +109,7 @@ class TrafficMonitorService : Service() {
         bubble?.show()
     }
 
-    private fun tick() {
+    private suspend fun tick() {
         val sample = repository.sample()
         speedMbps = sample.totalBytesPerSec / 125_000f
         if (System.currentTimeMillis() - lastTotalsRefresh > 15_000L) {
@@ -112,7 +120,11 @@ class TrafficMonitorService : Service() {
                 }
             }
         }
-        val temperature = if (repository.showTemperature) repository.temperatureC() else null
+        val temperature = if (repository.showTemperature) {
+            withContext(Dispatchers.IO) { repository.temperatureC() }
+        } else {
+            null
+        }
         updateBubble(temperature)
         updateNotification(temperature)
     }

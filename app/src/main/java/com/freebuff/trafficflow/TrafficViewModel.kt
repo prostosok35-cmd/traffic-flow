@@ -77,7 +77,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
             while (isActive) {
                 val sample = repository.sample()
                 val mbps = sample.totalBytesPerSec / 125_000f
-                val temperature = repository.temperatureC()
+                val temperature = withContext(Dispatchers.IO) { repository.temperatureC() }
                 repository.updatePeak(mbps)
                 if (mbps > repository.recordMbps) {
                     repository.recordMbps = mbps
@@ -90,7 +90,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                         txMbps = sample.txBytesPerSec / 125_000f,
                         history = history,
                         peakMbps = maxOf(current.peakMbps, mbps),
-                        sessionBytes = current.sessionBytes + sample.totalBytesPerSec,
+                        sessionBytes = current.sessionBytes + sample.bytes,
                         tier = speedTierFor(mbps),
                         recordMbps = maxOf(current.recordMbps, mbps),
                         temperatureC = temperature
@@ -113,7 +113,15 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val hasAccess = repository.hasUsageAccess()
             if (!hasAccess) {
-                _state.update { it.copy(hasAccess = false) }
+                _state.update {
+                    it.copy(
+                        hasAccess = false,
+                        totals = UsageTotals(),
+                        apps = emptyList(),
+                        trafficHistory = emptyList(),
+                        historyLoading = false
+                    )
+                }
                 return@launch
             }
             val totals = withContext(Dispatchers.IO) { repository.todayTotals() }
@@ -165,6 +173,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun runDiagnostics() {
+        if (_state.value.pingInProgress) return
         viewModelScope.launch {
             _state.update { it.copy(pingInProgress = true) }
             val diag = withContext(Dispatchers.IO) { repository.networkDiagnostics() }
@@ -211,7 +220,16 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
 
     fun onResume() {
         viewModelScope.launch {
-            _state.update { it.copy(hasAccess = repository.hasUsageAccess()) }
+            _state.update {
+                it.copy(
+                    hasAccess = repository.hasUsageAccess(),
+                    overlayEnabled = repository.overlayEnabled,
+                    notificationEnabled = repository.notificationEnabled,
+                    overlayMode = repository.overlayMode,
+                    showTemperature = repository.showTemperature,
+                    quotaBytes = repository.quotaBytes
+                )
+            }
             refreshUsage()
             runDiagnostics()
             loadHistory(_state.value.historyRange)
