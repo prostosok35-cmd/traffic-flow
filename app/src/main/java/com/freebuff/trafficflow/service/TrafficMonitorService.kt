@@ -46,6 +46,7 @@ class TrafficMonitorService : Service() {
     private var bubble: TrafficBubble? = null
     private var totals = UsageTotals()
     private var lastTotalsRefresh = 0L
+    private var lastDailyCheck = 0L
     private var speedMbps = 0f
     private var tickJob: Job? = null
 
@@ -125,6 +126,13 @@ class TrafficMonitorService : Service() {
             withContext(Dispatchers.IO) { repository.temperatureC() }
         } else {
             null
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastDailyCheck > 60_000L) {
+            lastDailyCheck = now
+            scope.launch(Dispatchers.IO) {
+                runCatching { repository.ensureDailyReports() }
+            }
         }
         updateBubble(temperature)
         updateNotification(temperature)

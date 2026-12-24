@@ -15,8 +15,8 @@ android {
         applicationId = "com.freebuff.trafficflow"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
         buildConfigField("String", "SVIX_API_KEY", "\"$svixApiKey\"")
     }
 

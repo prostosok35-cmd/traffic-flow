@@ -376,7 +376,8 @@ fun DashboardScreen(
                 latencyMs = state.latencyMs,
                 pinging = state.pingInProgress,
                 colors = colors,
-                onCheck = onRunDiagnostics
+                onCheck = onRunDiagnostics,
+                reports = state.dailyReports
             )
 
             Text(

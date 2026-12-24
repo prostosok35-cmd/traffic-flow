@@ -29,7 +29,28 @@ data class HistoryPoint(
     val startMillis: Long,
     val wifiBytes: Long = 0L,
     val mobileBytes: Long = 0L,
-    val peakMbps: Float = 0f
+    val peakMbps: Float = 0f,
+    val title: String = "",
+    val pingMs: Long? = null,
+    val transport: String? = null
+) {
+    val totalBytes: Long get() = wifiBytes + mobileBytes
+}
+
+/** One automatic network check saved at the end of a day. */
+data class DailyReport(
+    val dayStart: Long,
+    val title: String,
+    val transport: String,
+    val networkName: String?,
+    val operatorName: String?,
+    val isMetered: Boolean,
+    val latencyMs: Long?,
+    val linkSpeedMbps: Int,
+    val wifiBytes: Long,
+    val mobileBytes: Long,
+    val peakMbps: Float,
+    val temperatureC: Float?
 ) {
     val totalBytes: Long get() = wifiBytes + mobileBytes
 }

@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.freebuff.trafficflow.data.AppUsage
+import com.freebuff.trafficflow.data.DailyReport
 import com.freebuff.trafficflow.data.HistoryPoint
 import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.NetworkDiag
@@ -50,6 +51,7 @@ data class DashboardState(
     val showTemperature: Boolean = true,
     val pingMs: Long? = null,
     val pingHistory: List<Long> = emptyList(),
+    val dailyReports: List<DailyReport> = emptyList(),
     val update: UpdateInfo? = null
 )
 
@@ -67,6 +69,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
 
     private var lastUsageRefresh: Long = 0L
     private var lastHistoryRefresh: Long = 0L
+    private var lastDailyCheck: Long = 0L
     private var tickCount: Long = 0L
 
     init {
@@ -124,6 +127,15 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 if (now - lastUsageRefresh > 20_000L) {
                     refreshUsage()
                 }
+                if (now - lastDailyCheck > 60_000L) {
+                    lastDailyCheck = now
+                    val changed = withContext(Dispatchers.IO) { repository.ensureDailyReports() }
+                    if (changed) {
+                        val reports = withContext(Dispatchers.IO) { repository.dailyReports() }
+                        _state.update { it.copy(dailyReports = reports) }
+                        loadHistory(_state.value.historyRange)
+                    }
+                }
                 delay(1000L)
             }
         }
@@ -131,6 +143,14 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         loadHistory(_state.value.historyRange)
         runDiagnostics()
         checkUpdate()
+        viewModelScope.launch {
+            val reports = withContext(Dispatchers.IO) {
+                repository.ensureDailyReports()
+                repository.dailyReports()
+            }
+            lastDailyCheck = System.currentTimeMillis()
+            _state.update { it.copy(dailyReports = reports) }
+        }
     }
 
     /** Asks GitHub for the latest release and shows the update panel when it is newer. */
@@ -281,6 +301,14 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
             refreshUsage()
             runDiagnostics()
             loadHistory(_state.value.historyRange)
+            viewModelScope.launch {
+                val reports = withContext(Dispatchers.IO) {
+                    repository.ensureDailyReports()
+                    repository.dailyReports()
+                }
+                lastDailyCheck = System.currentTimeMillis()
+                _state.update { it.copy(dailyReports = reports) }
+            }
         }
     }
 }

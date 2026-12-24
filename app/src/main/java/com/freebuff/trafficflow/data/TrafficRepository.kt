@@ -23,6 +23,7 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.URL
 import java.text.SimpleDateFormat
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.Date
@@ -178,6 +179,9 @@ class TrafficRepository(private val context: Context) {
         val calendar = Calendar.getInstance()
         val weekdayFormat = SimpleDateFormat("EE", Locale("ru"))
         val monthFormat = SimpleDateFormat("LLL", Locale("ru"))
+        val dayFormat = SimpleDateFormat("d MMM", Locale("ru"))
+        val fullMonthFormat = SimpleDateFormat("LLLL yyyy", Locale("ru"))
+        val reportsByDay = dailyReports().associateBy { it.dayStart }
         val result = ArrayList<HistoryPoint>()
         when (range) {
             HistoryRange.DAY -> {
@@ -189,7 +193,8 @@ class TrafficRepository(private val context: Context) {
                         continue
                     }
                     val end = minOf(start + HOUR_MS, now)
-                    result.add(buildPoint(start, end, label, peakMbps = 0f))
+                    val hourTitle = String.format(Locale.US, "%02d:00–%02d:00", hour, hour + 1)
+                    result.add(buildPoint(start, end, label, peakMbps = 0f, title = hourTitle))
                 }
             }
             HistoryRange.WEEK -> {
@@ -202,7 +207,17 @@ class TrafficRepository(private val context: Context) {
                     val label = weekdayFormat.format(Date(start))
                         .trimEnd('.')
                         .replaceFirstChar { it.uppercase() }
-                    result.add(buildPoint(start, end, label, peakFor(start)))
+                    val report = reportsByDay[start]
+                    result.add(
+                        buildPoint(
+                            start = start,
+                            end = end,
+                            label = label,
+                            peakMbps = peakFor(start),
+                            title = "$label, ${dayFormat.format(Date(start))}",
+                            report = report
+                        )
+                    )
                 }
             }
             HistoryRange.MONTH -> {
@@ -213,7 +228,17 @@ class TrafficRepository(private val context: Context) {
                     val label = "${calendar.get(Calendar.DAY_OF_MONTH)}.${calendar.get(Calendar.MONTH) + 1}"
                     calendar.add(Calendar.DAY_OF_YEAR, 1)
                     val end = minOf(calendar.timeInMillis, now)
-                    result.add(buildPoint(start, end, label, peakFor(start)))
+                    val report = reportsByDay[start]
+                    result.add(
+                        buildPoint(
+                            start = start,
+                            end = end,
+                            label = label,
+                            peakMbps = peakFor(start),
+                            title = dayFormat.format(Date(start)),
+                            report = report
+                        )
+                    )
                 }
             }
             HistoryRange.YEAR -> {
@@ -228,15 +253,33 @@ class TrafficRepository(private val context: Context) {
                     val monthPeak = monthPeak(start)
                     calendar.add(Calendar.MONTH, 1)
                     val end = minOf(calendar.timeInMillis, now)
-                    result.add(buildPoint(start, end, label, monthPeak))
+                    val yearTitle = fullMonthFormat.format(Date(start))
+                        .replaceFirstChar { it.uppercase() }
+                    result.add(buildPoint(start, end, label, monthPeak, title = yearTitle))
                 }
             }
         }
         return result
     }
 
-    private fun buildPoint(start: Long, end: Long, label: String, peakMbps: Float): HistoryPoint {
-        if (end <= start) return HistoryPoint(label = label, startMillis = start, peakMbps = peakMbps)
+    private fun buildPoint(
+        start: Long,
+        end: Long,
+        label: String,
+        peakMbps: Float,
+        title: String = label,
+        report: DailyReport? = null
+    ): HistoryPoint {
+        if (end <= start) {
+            return HistoryPoint(
+                label = label,
+                startMillis = start,
+                peakMbps = peakMbps,
+                title = title,
+                pingMs = report?.latencyMs,
+                transport = report?.transport
+            )
+        }
         val wifi = queryDevice(ConnectivityManager.TYPE_WIFI, start, end)
         val mobile = queryDevice(ConnectivityManager.TYPE_MOBILE, start, end)
         return HistoryPoint(
@@ -244,8 +287,111 @@ class TrafficRepository(private val context: Context) {
             startMillis = start,
             wifiBytes = wifi,
             mobileBytes = mobile,
-            peakMbps = peakMbps
+            peakMbps = peakMbps,
+            title = title,
+            pingMs = report?.latencyMs,
+            transport = report?.transport
         )
+    }
+
+    /** Saves an automatic network check for yesterday and for today late in the evening. */
+    @Synchronized
+    fun ensureDailyReports(): Boolean {
+        val now = System.currentTimeMillis()
+        val today = startOfTodayMillis()
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = today
+        calendar.add(Calendar.DAY_OF_YEAR, -1)
+        val yesterday = calendar.timeInMillis
+        val clock = Calendar.getInstance()
+        val hour = clock.get(Calendar.HOUR_OF_DAY)
+        val minute = clock.get(Calendar.MINUTE)
+        val existing = dailyReports().associateBy { it.dayStart }.toMutableMap()
+        val targets = ArrayList<Long>()
+        if (!existing.containsKey(yesterday)) targets.add(yesterday)
+        if (hour >= 23 && minute >= 30 && !existing.containsKey(today)) targets.add(today)
+        if (targets.isEmpty()) return false
+        val diag = networkDiagnostics()
+        val latency = probeLatency()
+        val temperature = temperatureC()
+        for (dayStart in targets) {
+            val dayEnd = Calendar.getInstance().apply {
+                timeInMillis = dayStart
+                add(Calendar.DAY_OF_YEAR, 1)
+            }.timeInMillis
+            val end = minOf(dayEnd, now)
+            val wifi = queryDevice(ConnectivityManager.TYPE_WIFI, dayStart, end)
+            val mobile = queryDevice(ConnectivityManager.TYPE_MOBILE, dayStart, end)
+            existing[dayStart] = DailyReport(
+                dayStart = dayStart,
+                title = SimpleDateFormat("d MMMM", Locale("ru")).format(Date(dayStart)),
+                transport = diag.transport,
+                networkName = diag.networkName,
+                operatorName = diag.operatorName,
+                isMetered = diag.isMetered,
+                latencyMs = latency,
+                linkSpeedMbps = diag.linkSpeedMbps,
+                wifiBytes = wifi,
+                mobileBytes = mobile,
+                peakMbps = peakFor(dayStart),
+                temperatureC = temperature
+            )
+        }
+        saveReports(existing.values.sortedBy { it.dayStart }.takeLast(MAX_DAILY_REPORTS))
+        return true
+    }
+
+    fun dailyReports(): List<DailyReport> {
+        val raw = prefs.getString(KEY_DAILY_REPORTS, null) ?: return emptyList()
+        val result = ArrayList<DailyReport>()
+        try {
+            val array = JSONArray(raw)
+            for (index in 0 until array.length()) {
+                val json = array.optJSONObject(index) ?: continue
+                val transport = json.optString("transport")
+                if (transport.isBlank()) continue
+                result.add(
+                    DailyReport(
+                        dayStart = json.optLong("dayStart"),
+                        title = json.optString("title"),
+                        transport = transport,
+                        networkName = json.optString("networkName").takeIf { it.isNotBlank() },
+                        operatorName = json.optString("operatorName").takeIf { it.isNotBlank() },
+                        isMetered = json.optBoolean("isMetered"),
+                        latencyMs = if (json.has("latencyMs") && !json.isNull("latencyMs")) json.optLong("latencyMs") else null,
+                        linkSpeedMbps = json.optInt("linkSpeedMbps"),
+                        wifiBytes = json.optLong("wifiBytes"),
+                        mobileBytes = json.optLong("mobileBytes"),
+                        peakMbps = json.optDouble("peakMbps", 0.0).toFloat(),
+                        temperatureC = if (json.has("temperatureC") && !json.isNull("temperatureC")) json.optDouble("temperatureC").toFloat() else null
+                    )
+                )
+            }
+        } catch (throwable: Throwable) {
+            return emptyList()
+        }
+        return result.sortedBy { it.dayStart }
+    }
+
+    private fun saveReports(reports: List<DailyReport>) {
+        val array = JSONArray()
+        for (report in reports) {
+            val json = JSONObject()
+            json.put("dayStart", report.dayStart)
+            json.put("title", report.title)
+            json.put("transport", report.transport)
+            json.put("networkName", report.networkName ?: "")
+            json.put("operatorName", report.operatorName ?: "")
+            json.put("isMetered", report.isMetered)
+            if (report.latencyMs != null) json.put("latencyMs", report.latencyMs) else json.put("latencyMs", JSONObject.NULL)
+            json.put("linkSpeedMbps", report.linkSpeedMbps)
+            json.put("wifiBytes", report.wifiBytes)
+            json.put("mobileBytes", report.mobileBytes)
+            json.put("peakMbps", (report.peakMbps * 100).toInt() / 100.0)
+            if (report.temperatureC != null) json.put("temperatureC", report.temperatureC.toDouble()) else json.put("temperatureC", JSONObject.NULL)
+            array.put(json)
+        }
+        prefs.edit().putString(KEY_DAILY_REPORTS, array.toString()).apply()
     }
 
     /** Battery temperature in Celsius. Falls back to the warmest readable thermal zone. */
@@ -552,23 +698,31 @@ class TrafficRepository(private val context: Context) {
             )
         }
         val packages = packageManager.getPackagesForUid(uid)
-        val packageName = packages?.firstOrNull()
-        if (packageName == ownPackage) return null
-        if (packageName == null) {
-            // The app was removed, or its package is hidden. Keep its traffic visible.
+        val candidates = packages?.filter { it != ownPackage }.orEmpty()
+        // Some uids share several packages. Pick the first one that is really installed.
+        var packageName: String? = null
+        var info: android.content.pm.ApplicationInfo? = null
+        for (candidate in candidates) {
+            try {
+                info = packageManager.getApplicationInfo(candidate, 0)
+                packageName = candidate
+                break
+            } catch (throwable: Throwable) {
+                // Try the next package of this uid.
+            }
+        }
+        if (packageName == null || info == null) {
+            // Android 11+ hides packages without QUERY_ALL_PACKAGES, and another user
+            // profile can own the uid. Do not claim the app was removed.
+            val hidden = packages != null && packages.isNotEmpty()
             return AppUsage(
                 packageName = "uid:$uid",
-                label = "Удалённое приложение",
+                label = if (hidden) "Приложение (uid $uid)" else "Другое приложение (uid $uid)",
                 bytes = mobileBytes + wifiBytes,
                 mobileBytes = mobileBytes,
                 wifiBytes = wifiBytes,
                 icon = null
             )
-        }
-        val info = try {
-            packageManager.getApplicationInfo(packageName, 0)
-        } catch (throwable: Throwable) {
-            return null
         }
         val label = try {
             packageManager.getApplicationLabel(info).toString()
@@ -652,6 +806,8 @@ class TrafficRepository(private val context: Context) {
     companion object {
         private const val KEY_QUOTA = "monthly_quota_bytes"
         private const val KEY_DISMISSED_UPDATE = "dismissed_update_version"
+        private const val KEY_DAILY_REPORTS = "daily_reports"
+        private const val MAX_DAILY_REPORTS = 62
         private const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/prostosok35-cmd/traffic-flow/releases/latest"
         private const val SYSTEM_UID = -1
