@@ -5,14 +5,24 @@ import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.net.wifi.WifiManager
+import android.telephony.TelephonyManager
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.URL
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class TrafficRepository(private val context: Context) {
 
@@ -132,6 +142,236 @@ class TrafficRepository(private val context: Context) {
             .take(limit)
     }
 
+    fun history(range: HistoryRange): List<HistoryPoint> {
+        val dayStart = startOfTodayMillis()
+        val now = System.currentTimeMillis()
+        val calendar = Calendar.getInstance()
+        val weekdayFormat = SimpleDateFormat("EE", Locale("ru"))
+        val monthFormat = SimpleDateFormat("LLL", Locale("ru"))
+        val result = ArrayList<HistoryPoint>()
+        when (range) {
+            HistoryRange.DAY -> {
+                for (hour in 0 until 24) {
+                    val start = dayStart + hour * HOUR_MS
+                    val label = String.format(Locale.US, "%02d:00", hour)
+                    if (start >= now) {
+                        result.add(HistoryPoint(label = label, startMillis = start))
+                        continue
+                    }
+                    val end = minOf(start + HOUR_MS, now)
+                    result.add(buildPoint(start, end, label, peakMbps = 0f))
+                }
+            }
+            HistoryRange.WEEK -> {
+                for (daysAgo in 6 downTo 0) {
+                    calendar.timeInMillis = dayStart
+                    calendar.add(Calendar.DAY_OF_YEAR, -daysAgo)
+                    val start = calendar.timeInMillis
+                    calendar.add(Calendar.DAY_OF_YEAR, 1)
+                    val end = minOf(calendar.timeInMillis, now)
+                    val label = weekdayFormat.format(Date(start))
+                        .trimEnd('.')
+                        .replaceFirstChar { it.uppercase() }
+                    result.add(buildPoint(start, end, label, peakFor(start)))
+                }
+            }
+            HistoryRange.MONTH -> {
+                for (daysAgo in 29 downTo 0) {
+                    calendar.timeInMillis = dayStart
+                    calendar.add(Calendar.DAY_OF_YEAR, -daysAgo)
+                    val start = calendar.timeInMillis
+                    val label = "${calendar.get(Calendar.DAY_OF_MONTH)}.${calendar.get(Calendar.MONTH) + 1}"
+                    calendar.add(Calendar.DAY_OF_YEAR, 1)
+                    val end = minOf(calendar.timeInMillis, now)
+                    result.add(buildPoint(start, end, label, peakFor(start)))
+                }
+            }
+            HistoryRange.YEAR -> {
+                for (monthsAgo in 11 downTo 0) {
+                    calendar.timeInMillis = dayStart
+                    calendar.set(Calendar.DAY_OF_MONTH, 1)
+                    calendar.add(Calendar.MONTH, -monthsAgo)
+                    val start = calendar.timeInMillis
+                    val label = monthFormat.format(Date(start))
+                        .trimEnd('.')
+                        .replaceFirstChar { it.uppercase() }
+                    val monthPeak = monthPeak(start)
+                    calendar.add(Calendar.MONTH, 1)
+                    val end = minOf(calendar.timeInMillis, now)
+                    result.add(buildPoint(start, end, label, monthPeak))
+                }
+            }
+        }
+        return result
+    }
+
+    private fun buildPoint(start: Long, end: Long, label: String, peakMbps: Float): HistoryPoint {
+        if (end <= start) return HistoryPoint(label = label, startMillis = start, peakMbps = peakMbps)
+        val wifi = queryDevice(ConnectivityManager.TYPE_WIFI, start, end)
+        val mobile = queryDevice(ConnectivityManager.TYPE_MOBILE, start, end)
+        return HistoryPoint(
+            label = label,
+            startMillis = start,
+            wifiBytes = wifi,
+            mobileBytes = mobile,
+            peakMbps = peakMbps
+        )
+    }
+
+    /** Remembers the best speed seen today, so history can show a speed peak per day. */
+    fun updatePeak(mbps: Float) {
+        if (mbps <= 0f) return
+        val key = peakKey(System.currentTimeMillis())
+        if (mbps > prefs.getFloat(key, 0f)) {
+            prefs.edit().putFloat(key, mbps).apply()
+        }
+    }
+
+    private fun peakKey(time: Long): String {
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = time
+        return "peak_${calendar.get(Calendar.YEAR)}_${calendar.get(Calendar.DAY_OF_YEAR)}"
+    }
+
+    private fun peakFor(time: Long): Float = prefs.getFloat(peakKey(time), 0f)
+
+    private fun monthPeak(monthStart: Long): Float {
+        val calendar = Calendar.getInstance()
+        calendar.timeInMillis = monthStart
+        val month = calendar.get(Calendar.MONTH)
+        var best = 0f
+        while (calendar.get(Calendar.MONTH) == month) {
+            best = maxOf(best, peakFor(calendar.timeInMillis))
+            calendar.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return best
+    }
+
+    @Suppress("DEPRECATION")
+    fun networkDiagnostics(): NetworkDiag {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return NetworkDiag()
+        val network = try {
+            cm.activeNetwork
+        } catch (throwable: Throwable) {
+            null
+        }
+        val caps = try {
+            if (network != null) cm.getNetworkCapabilities(network) else null
+        } catch (throwable: Throwable) {
+            null
+        } ?: return NetworkDiag()
+
+        val hasWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val hasCell = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+        val hasVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        val hasEthernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+        val transport = when {
+            hasWifi -> "Wi-Fi"
+            hasCell -> "Мобильная сеть"
+            hasEthernet -> "Ethernet"
+            hasVpn -> "VPN"
+            else -> "Другая сеть"
+        }
+        val metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        var linkMbps = caps.linkDownstreamBandwidthKbps / 1000
+
+        var networkName: String? = null
+        var band: String? = null
+        var signal = -1
+        var rssi = 0
+        if (hasWifi) {
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            try {
+                val info = wifi?.connectionInfo
+                if (info != null) {
+                    val ssid = info.ssid?.trim('"')
+                    if (!ssid.isNullOrBlank() && !ssid.contains("unknown", ignoreCase = true)) {
+                        networkName = ssid
+                    }
+                    if (info.linkSpeed > 0) linkMbps = info.linkSpeed
+                    rssi = info.rssi
+                    if (rssi in -120..0) {
+                        signal = WifiManager.calculateSignalLevel(rssi, 5).coerceIn(0, 4)
+                    }
+                    band = when {
+                        info.frequency in 2400..2500 -> "2,4 ГГц"
+                        info.frequency in 4900..5900 -> "5 ГГц"
+                        info.frequency >= 5900 -> "6 ГГц"
+                        else -> null
+                    }
+                }
+            } catch (throwable: Throwable) {
+                // Connection info is not available without extra permissions.
+            }
+        }
+
+        var operatorName: String? = null
+        if (hasCell) {
+            val telephony = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            operatorName = try {
+                telephony?.networkOperatorName?.takeIf { it.isNotBlank() }
+            } catch (throwable: Throwable) {
+                null
+            }
+        }
+
+        val link = try {
+            cm.getLinkProperties(network)
+        } catch (throwable: Throwable) {
+            null
+        }
+        val ipv4 = link?.linkAddresses
+            ?.mapNotNull { address -> (address.address as? Inet4Address)?.hostAddress }
+            ?.filter { !it.startsWith("127.") }
+            ?: emptyList()
+        val ipv6 = link?.linkAddresses
+            ?.mapNotNull { address -> (address.address as? Inet6Address)?.hostAddress?.substringBefore('%') }
+            ?.filter { !it.equals("::1", ignoreCase = true) }
+            ?: emptyList()
+        val dns = link?.dnsServers?.mapNotNull { it.hostAddress } ?: emptyList()
+
+        return NetworkDiag(
+            transport = transport,
+            networkName = networkName,
+            operatorName = operatorName,
+            isMetered = metered,
+            isVpn = hasVpn,
+            linkSpeedMbps = linkMbps,
+            band = band,
+            wifiSignal = signal,
+            rssiDbm = rssi,
+            ipv4 = ipv4,
+            ipv6 = ipv6,
+            dns = dns
+        )
+    }
+
+    /** Measures a real request in milliseconds. Returns null when the network does not answer. */
+    fun probeLatency(): Long? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val start = SystemClock.elapsedRealtime()
+            connection = (URL(LATENCY_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 5000
+                requestMethod = "HEAD"
+                useCaches = false
+            }
+            val code = connection.responseCode
+            val elapsed = SystemClock.elapsedRealtime() - start
+            if (code in 200..399) elapsed else null
+        } catch (throwable: Throwable) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (throwable: Throwable) {
+                // Ignore close errors.
+            }
+        }
+    }
+
     fun startOfTodayMillis(): Long {
         val calendar = Calendar.getInstance()
         calendar.set(Calendar.HOUR_OF_DAY, 0)
@@ -229,6 +469,8 @@ class TrafficRepository(private val context: Context) {
         private const val KEY_OVERLAY_X = "overlay_x"
         private const val KEY_OVERLAY_Y = "overlay_y"
         private const val DEFAULT_QUOTA = 5L * 1024L * 1024L * 1024L
+        private const val HOUR_MS = 60L * 60L * 1000L
+        private const val LATENCY_URL = "https://connectivitycheck.gstatic.com/generate_204"
         const val MODE_BOTH = 0
         const val MODE_SPEED = 1
         const val MODE_TOTAL = 2
