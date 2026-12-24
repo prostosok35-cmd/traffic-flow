@@ -276,7 +276,7 @@ fun DashboardScreen(
                         Spacer(Modifier.width(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Трафик сегодня",
+                                text = "Трафик за месяц",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted
                             )
@@ -334,7 +334,7 @@ fun DashboardScreen(
                         color = TextMain
                     )
                     Text(
-                        text = "Сегодня · по приложениям",
+                        text = "За месяц · по приложениям",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )
@@ -782,9 +782,9 @@ private fun AppsEmptyState(
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (hasAccess)
-                "Как только приложение скачает данные, оно появится здесь с цифрами за сегодня."
+                "Как только приложение скачает данные, оно появится здесь с цифрами за месяц."
             else
-                "Разреши доступ к статистике — и здесь появятся реальные приложения с гигабайтами за сегодня.",
+                "Разреши доступ к статистике — и здесь появятся реальные приложения с гигабайтами за месяц.",
             style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
             color = TextMuted,
             textAlign = TextAlign.Center
