@@ -51,7 +51,13 @@ class MainActivity : ComponentActivity() {
                     onRefresh = { viewModel.refreshUsage() },
                     onHistoryRangeChange = { viewModel.selectHistoryRange(it) },
                     onRunDiagnostics = { viewModel.runDiagnostics() },
-                    onTemperatureToggle = { viewModel.setShowTemperature(it) }
+                    onTemperatureToggle = { viewModel.setShowTemperature(it) },
+                    onUpdateClick = {
+                        val url = viewModel.state.value.update?.apkUrl
+                        if (!url.isNullOrBlank()) openLink(url)
+                        viewModel.dismissUpdate()
+                    },
+                    onUpdateDismiss = { viewModel.dismissUpdate() }
                 )
             }
         }
@@ -96,6 +102,16 @@ class MainActivity : ComponentActivity() {
             TrafficMonitorService.start(this)
         } else {
             TrafficMonitorService.stop(this)
+        }
+    }
+
+    private fun openLink(url: String) {
+        try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (throwable: Throwable) {
+            // No browser on the device.
         }
     }
 

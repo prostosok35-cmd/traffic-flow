@@ -63,7 +63,9 @@ import com.freebuff.trafficflow.ui.components.LimitDisplayCard
 import com.freebuff.trafficflow.ui.components.NetworkDiagCard
 import com.freebuff.trafficflow.ui.components.LiveDot
 import com.freebuff.trafficflow.ui.components.OnboardingOverlay
+import com.freebuff.trafficflow.ui.components.PingCard
 import com.freebuff.trafficflow.ui.components.SpeedGauge
+import com.freebuff.trafficflow.ui.components.UpdateBanner
 import com.freebuff.trafficflow.ui.components.WaveChart
 import com.freebuff.trafficflow.ui.theme.Amber
 import com.freebuff.trafficflow.ui.theme.Cyan
@@ -88,7 +90,9 @@ fun DashboardScreen(
     onRefresh: () -> Unit,
     onHistoryRangeChange: (HistoryRange) -> Unit = {},
     onRunDiagnostics: () -> Unit = {},
-    onTemperatureToggle: (Boolean) -> Unit = {}
+    onTemperatureToggle: (Boolean) -> Unit = {},
+    onUpdateClick: () -> Unit = {},
+    onUpdateDismiss: () -> Unit = {}
 ) {
     val colors = tierColors(state.tier)
     val transition = rememberInfiniteTransition(label = "background")
@@ -239,6 +243,11 @@ fun DashboardScreen(
                 }
             }
 
+            PingCard(
+                pingMs = state.pingMs,
+                pingHistory = state.pingHistory
+            )
+
             if (!state.hasAccess) {
                 AccessCard(onGrantAccess = onGrantAccess)
             }
@@ -377,6 +386,15 @@ fun DashboardScreen(
                 modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
             )
         }
+
+        UpdateBanner(
+            update = state.update,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding(),
+            onUpdate = onUpdateClick,
+            onDismiss = onUpdateDismiss
+        )
 
         if (state.showOnboarding) {
             OnboardingOverlay(onDismiss = onDismissOnboarding)
@@ -781,7 +799,7 @@ private fun AppsEmptyState(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (hasAccess)
+                                        text = if (hasAccess)
                 "Как только приложение скачает данные, оно появится здесь с цифрами за месяц."
             else
                 "Разреши доступ к статистике — и здесь появятся реальные приложения с гигабайтами за месяц.",

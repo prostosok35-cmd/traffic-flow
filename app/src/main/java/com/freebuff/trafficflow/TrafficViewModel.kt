@@ -10,6 +10,7 @@ import com.freebuff.trafficflow.data.NetworkDiag
 import com.freebuff.trafficflow.data.SpeedTier
 import com.freebuff.trafficflow.data.SvixWebhookNotifier
 import com.freebuff.trafficflow.data.TrafficRepository
+import com.freebuff.trafficflow.data.UpdateInfo
 import com.freebuff.trafficflow.data.UsageTotals
 import com.freebuff.trafficflow.data.speedTierFor
 import kotlinx.coroutines.Dispatchers
@@ -46,10 +47,14 @@ data class DashboardState(
     val latencyMs: Long? = null,
     val pingInProgress: Boolean = false,
     val temperatureC: Float? = null,
-    val showTemperature: Boolean = true
+    val showTemperature: Boolean = true,
+    val pingMs: Long? = null,
+    val pingHistory: List<Long> = emptyList(),
+    val update: UpdateInfo? = null
 )
 
 const val HistorySize = 60
+const val PING_HISTORY_SIZE = 24
 
 class TrafficViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -62,6 +67,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
 
     private var lastUsageRefresh: Long = 0L
     private var lastHistoryRefresh: Long = 0L
+    private var tickCount: Long = 0L
 
     init {
         _state.update {
@@ -99,6 +105,21 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                         temperatureC = temperature
                     )
                 }
+                tickCount += 1
+                if (tickCount % 5L == 0L) {
+                    val ping = withContext(Dispatchers.IO) { repository.probeLatency() }
+                    _state.update { current ->
+                        current.copy(
+                            pingMs = ping,
+                            pingHistory = if (ping != null) {
+                                (current.pingHistory + ping).takeLast(PING_HISTORY_SIZE)
+                            } else {
+                                current.pingHistory
+                            },
+                            latencyMs = ping ?: current.latencyMs
+                        )
+                    }
+                }
                 val now = System.currentTimeMillis()
                 if (now - lastUsageRefresh > 20_000L) {
                     refreshUsage()
@@ -109,6 +130,24 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         refreshUsage()
         loadHistory(_state.value.historyRange)
         runDiagnostics()
+        checkUpdate()
+    }
+
+    /** Asks GitHub for the latest release and shows the update panel when it is newer. */
+    private fun checkUpdate() {
+        viewModelScope.launch {
+            val release = withContext(Dispatchers.IO) { repository.fetchLatestRelease() } ?: return@launch
+            val current = BuildConfig.VERSION_NAME
+            if (!repository.isNewerVersion(release.version, current)) return@launch
+            if (repository.dismissedUpdateVersion == release.version) return@launch
+            _state.update { it.copy(update = release) }
+        }
+    }
+
+    fun dismissUpdate() {
+        val version = _state.value.update?.version ?: return
+        repository.dismissedUpdateVersion = version
+        _state.update { it.copy(update = null) }
     }
 
     fun refreshUsage() {

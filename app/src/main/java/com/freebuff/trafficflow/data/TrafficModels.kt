@@ -49,6 +49,13 @@ data class NetworkDiag(
     val dns: List<String> = emptyList()
 )
 
+data class UpdateInfo(
+    val version: String,
+    val notes: String,
+    val apkUrl: String,
+    val releaseUrl: String
+)
+
 data class AppUsage(
     val packageName: String,
     val label: String,
