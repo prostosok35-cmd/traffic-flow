@@ -59,11 +59,13 @@ fun LimitDisplayCard(
     overlayEnabled: Boolean,
     notificationEnabled: Boolean,
     overlayMode: Int,
+    showTemperature: Boolean = true,
     colors: List<Color>,
     onQuotaChange: (Long) -> Unit,
     onOverlayToggle: (Boolean) -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
-    onOverlayModeChange: (Int) -> Unit
+    onOverlayModeChange: (Int) -> Unit,
+    onTemperatureToggle: (Boolean) -> Unit = {}
 ) {
     val accent = colors.last()
     var customOpen by remember { mutableStateOf(false) }
@@ -164,6 +166,15 @@ fun LimitDisplayCard(
                 checked = notificationEnabled,
                 accent = accent,
                 onToggle = onNotificationToggle
+            )
+
+            Spacer(Modifier.height(14.dp))
+            ToggleRow(
+                title = "Температура",
+                subtitle = "Градусы телефона в плавающем окне и в шторке. В уведомлении есть кнопка «Скрыть температуру» / «Показать температуру».",
+                checked = showTemperature,
+                accent = accent,
+                onToggle = onTemperatureToggle
             )
         }
     }
