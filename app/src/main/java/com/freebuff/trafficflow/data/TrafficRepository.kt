@@ -4,11 +4,14 @@ import android.app.AppOpsManager
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.net.wifi.WifiManager
 import android.telephony.TelephonyManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -54,6 +57,10 @@ class TrafficRepository(private val context: Context) {
     var notificationEnabled: Boolean
         get() = prefs.getBoolean(KEY_NOTIFICATION, true)
         set(value) = prefs.edit().putBoolean(KEY_NOTIFICATION, value).apply()
+
+    var showTemperature: Boolean
+        get() = prefs.getBoolean(KEY_TEMPERATURE, true)
+        set(value) = prefs.edit().putBoolean(KEY_TEMPERATURE, value).apply()
 
     var overlayMode: Int
         get() = prefs.getInt(KEY_OVERLAY_MODE, MODE_BOTH)
@@ -216,6 +223,50 @@ class TrafficRepository(private val context: Context) {
             mobileBytes = mobile,
             peakMbps = peakMbps
         )
+    }
+
+    /** Battery temperature in Celsius. Falls back to the warmest readable thermal zone. */
+    @Suppress("DEPRECATION")
+    fun temperatureC(): Float? {
+        try {
+            val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE) ?: Int.MIN_VALUE
+            if (tenths > 0) return tenths / 10f
+        } catch (throwable: Throwable) {
+            // Fall through to thermal zones.
+        }
+        return thermalZoneTemperatureC()
+    }
+
+    private fun thermalZoneTemperatureC(): Float? {
+        return try {
+            val zones = java.io.File("/sys/class/thermal")
+                .listFiles { file -> file.name.startsWith("thermal_zone") }
+                ?: return null
+            var best: Float? = null
+            for (zone in zones) {
+                val raw = try {
+                    java.io.File(zone, "temp").readText().trim().toFloatOrNull()
+                } catch (throwable: Throwable) {
+                    null
+                } ?: continue
+                val celsius = if (raw > 1000f) raw / 1000f else raw
+                if (celsius !in 1f..120f) continue
+                val type = try {
+                    java.io.File(zone, "type").readText().trim().lowercase()
+                } catch (throwable: Throwable) {
+                    ""
+                }
+                val relevant = type.contains("cpu") || type.contains("soc") ||
+                    type.contains("battery") || type.contains("gpu") || type.contains("ap")
+                if (relevant || best == null) {
+                    best = maxOf(best ?: 0f, celsius)
+                }
+            }
+            best
+        } catch (throwable: Throwable) {
+            null
+        }
     }
 
     /** Remembers the best speed seen today, so history can show a speed peak per day. */
@@ -465,6 +516,7 @@ class TrafficRepository(private val context: Context) {
         private const val KEY_ONBOARDING = "onboarding_seen"
         private const val KEY_OVERLAY = "overlay_enabled"
         private const val KEY_NOTIFICATION = "notification_enabled"
+        private const val KEY_TEMPERATURE = "show_temperature"
         private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_OVERLAY_X = "overlay_x"
         private const val KEY_OVERLAY_Y = "overlay_y"
