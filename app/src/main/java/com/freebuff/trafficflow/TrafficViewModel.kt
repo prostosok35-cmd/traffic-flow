@@ -8,6 +8,7 @@ import com.freebuff.trafficflow.data.HistoryPoint
 import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.NetworkDiag
 import com.freebuff.trafficflow.data.SpeedTier
+import com.freebuff.trafficflow.data.SvixWebhookNotifier
 import com.freebuff.trafficflow.data.TrafficRepository
 import com.freebuff.trafficflow.data.UsageTotals
 import com.freebuff.trafficflow.data.speedTierFor
@@ -31,7 +32,7 @@ data class DashboardState(
     val totals: UsageTotals = UsageTotals(),
     val apps: List<AppUsage> = emptyList(),
     val hasAccess: Boolean = false,
-    val quotaBytes: Long = 5L * 1024L * 1024L * 1024L,
+    val quotaBytes: Long = 50L * 1024L * 1024L * 1024L,
     val tier: SpeedTier = SpeedTier.IDLE,
     val recordMbps: Float = 0f,
     val showOnboarding: Boolean = false,
@@ -53,6 +54,8 @@ const val HistorySize = 60
 class TrafficViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = TrafficRepository(application)
+
+    private val webhooks = SvixWebhookNotifier(application)
 
     private val _state = MutableStateFlow(DashboardState())
     val state: StateFlow<DashboardState> = _state.asStateFlow()
@@ -124,8 +127,8 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return@launch
             }
-            val totals = withContext(Dispatchers.IO) { repository.todayTotals() }
-            val apps = withContext(Dispatchers.IO) { repository.topApps(6) }
+            val totals = withContext(Dispatchers.IO) { repository.monthTotals() }
+            val apps = withContext(Dispatchers.IO) { repository.topApps(8) }
             _state.update {
                 it.copy(
                     hasAccess = true,
@@ -133,6 +136,12 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                     apps = apps,
                     quotaBytes = repository.quotaBytes
                 )
+            }
+            val quota = repository.quotaBytes
+            if (quota > 0L && totals.totalBytes > quota) {
+                withContext(Dispatchers.IO) {
+                    webhooks.notifyLimitExceeded(quota, totals)
+                }
             }
             if (System.currentTimeMillis() - lastHistoryRefresh > 60_000L) {
                 val range = _state.value.historyRange
