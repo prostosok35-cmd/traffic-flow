@@ -4,6 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.freebuff.trafficflow.data.AppUsage
+import com.freebuff.trafficflow.data.HistoryPoint
+import com.freebuff.trafficflow.data.HistoryRange
+import com.freebuff.trafficflow.data.NetworkDiag
 import com.freebuff.trafficflow.data.SpeedTier
 import com.freebuff.trafficflow.data.TrafficRepository
 import com.freebuff.trafficflow.data.UsageTotals
@@ -34,7 +37,13 @@ data class DashboardState(
     val showOnboarding: Boolean = false,
     val overlayEnabled: Boolean = false,
     val notificationEnabled: Boolean = true,
-    val overlayMode: Int = 0
+    val overlayMode: Int = 0,
+    val trafficHistory: List<HistoryPoint> = emptyList(),
+    val historyRange: HistoryRange = HistoryRange.WEEK,
+    val historyLoading: Boolean = false,
+    val diag: NetworkDiag? = null,
+    val latencyMs: Long? = null,
+    val pingInProgress: Boolean = false
 )
 
 const val HistorySize = 60
@@ -47,6 +56,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     val state: StateFlow<DashboardState> = _state.asStateFlow()
 
     private var lastUsageRefresh: Long = 0L
+    private var lastHistoryRefresh: Long = 0L
 
     init {
         _state.update {
@@ -64,6 +74,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
             while (isActive) {
                 val sample = repository.sample()
                 val mbps = sample.totalBytesPerSec / 125_000f
+                repository.updatePeak(mbps)
                 if (mbps > repository.recordMbps) {
                     repository.recordMbps = mbps
                 }
@@ -88,6 +99,8 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         refreshUsage()
+        loadHistory(_state.value.historyRange)
+        runDiagnostics()
     }
 
     fun refreshUsage() {
@@ -106,6 +119,56 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                     totals = totals,
                     apps = apps,
                     quotaBytes = repository.quotaBytes
+                )
+            }
+            if (System.currentTimeMillis() - lastHistoryRefresh > 60_000L) {
+                val range = _state.value.historyRange
+                val points = withContext(Dispatchers.IO) { repository.history(range) }
+                lastHistoryRefresh = System.currentTimeMillis()
+                _state.update { current ->
+                    if (current.historyRange == range) {
+                        current.copy(trafficHistory = points, historyLoading = false)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectHistoryRange(range: HistoryRange) {
+        _state.update { it.copy(historyRange = range, historyLoading = true) }
+        loadHistory(range)
+    }
+
+    private fun loadHistory(range: HistoryRange) {
+        if (!repository.hasUsageAccess()) {
+            _state.update { it.copy(trafficHistory = emptyList(), historyLoading = false) }
+            return
+        }
+        viewModelScope.launch {
+            val points = withContext(Dispatchers.IO) { repository.history(range) }
+            lastHistoryRefresh = System.currentTimeMillis()
+            _state.update { current ->
+                if (current.historyRange == range) {
+                    current.copy(trafficHistory = points, historyLoading = false)
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    fun runDiagnostics() {
+        viewModelScope.launch {
+            _state.update { it.copy(pingInProgress = true) }
+            val diag = withContext(Dispatchers.IO) { repository.networkDiagnostics() }
+            val latency = withContext(Dispatchers.IO) { repository.probeLatency() }
+            _state.update {
+                it.copy(
+                    diag = diag,
+                    latencyMs = latency,
+                    pingInProgress = false
                 )
             }
         }
@@ -140,6 +203,8 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _state.update { it.copy(hasAccess = repository.hasUsageAccess()) }
             refreshUsage()
+            runDiagnostics()
+            loadHistory(_state.value.historyRange)
         }
     }
 }

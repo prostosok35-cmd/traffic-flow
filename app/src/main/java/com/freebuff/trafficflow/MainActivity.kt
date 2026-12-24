@@ -48,7 +48,9 @@ class MainActivity : ComponentActivity() {
                         syncMonitor()
                     },
                     onDismissOnboarding = { viewModel.dismissOnboarding() },
-                    onRefresh = { viewModel.refreshUsage() }
+                    onRefresh = { viewModel.refreshUsage() },
+                    onHistoryRangeChange = { viewModel.selectHistoryRange(it) },
+                    onRunDiagnostics = { viewModel.runDiagnostics() }
                 )
             }
         }
