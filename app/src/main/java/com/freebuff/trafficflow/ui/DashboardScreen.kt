@@ -87,7 +87,8 @@ fun DashboardScreen(
     onDismissOnboarding: () -> Unit,
     onRefresh: () -> Unit,
     onHistoryRangeChange: (HistoryRange) -> Unit = {},
-    onRunDiagnostics: () -> Unit = {}
+    onRunDiagnostics: () -> Unit = {},
+    onTemperatureToggle: (Boolean) -> Unit = {}
 ) {
     val colors = tierColors(state.tier)
     val transition = rememberInfiniteTransition(label = "background")
@@ -172,6 +173,12 @@ fun DashboardScreen(
                             label = "ПИК СЕССИИ",
                             value = "${formatSpeed(state.peakMbps)} Мбит/с",
                             accent = colors.last()
+                        )
+                        InfoTile(
+                            modifier = Modifier.weight(1f),
+                            label = "ТЕМП.",
+                            value = state.temperatureC?.let { formatTemp(it) } ?: "—",
+                            accent = Amber
                         )
                     }
                     val comparison = compareBytes(state.sessionBytes)
@@ -310,11 +317,13 @@ fun DashboardScreen(
                 overlayEnabled = state.overlayEnabled,
                 notificationEnabled = state.notificationEnabled,
                 overlayMode = state.overlayMode,
+                showTemperature = state.showTemperature,
                 colors = colors,
                 onQuotaChange = onQuotaChange,
                 onOverlayToggle = onOverlayToggle,
                 onNotificationToggle = onNotificationToggle,
-                onOverlayModeChange = onOverlayModeChange
+                onOverlayModeChange = onOverlayModeChange,
+                onTemperatureToggle = onTemperatureToggle
             )
 
             GlassCard(modifier = Modifier.fillMaxWidth()) {
