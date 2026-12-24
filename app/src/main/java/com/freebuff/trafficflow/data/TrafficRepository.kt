@@ -482,7 +482,7 @@ class TrafficRepository(private val context: Context) {
             UpdateInfo(
                 version = tag.trimStart('v', 'V'),
                 notes = json.optString("body").trim(),
-                apkUrl = apkUrl,
+                apkUrl = apkUrl ?: releaseUrl,
                 releaseUrl = releaseUrl
             )
         } catch (throwable: Throwable) {
