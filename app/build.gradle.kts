@@ -3,6 +3,10 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val svixApiKey = System.getenv("SVIX_API_KEY").orEmpty()
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 android {
     namespace = "com.freebuff.trafficflow"
     compileSdk = 34
@@ -13,6 +17,7 @@ android {
         targetSdk = 34
         versionCode = 8
         versionName = "1.7"
+        buildConfigField("String", "SVIX_API_KEY", "\"$svixApiKey\"")
     }
 
     signingConfigs {
@@ -48,6 +53,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     composeOptions {
@@ -70,4 +76,5 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.2")
+    implementation("com.svix.kotlin:svix-kotlin:1.56.0")
 }
