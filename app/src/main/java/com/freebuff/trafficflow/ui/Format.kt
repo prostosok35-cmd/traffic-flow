@@ -34,6 +34,8 @@ fun formatSpeed(mbps: Float): String = when {
 
 fun formatPercent(value: Float): String = String.format(Locale.US, "%.0f%%", value)
 
+fun formatTemp(celsius: Float): String = String.format(Locale.US, "%.1f °C", celsius)
+
 /** Turns cold bytes into something a person can picture. */
 fun compareBytes(bytes: Long): String? {
     if (bytes < 4L * 1024L * 1024L) return null
