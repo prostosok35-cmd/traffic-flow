@@ -16,6 +16,38 @@ data class UsageTotals(
     val totalBytes: Long get() = wifiBytes + mobileBytes
 }
 
+enum class HistoryRange(val title: String) {
+    DAY("День"),
+    WEEK("Неделя"),
+    MONTH("Месяц"),
+    YEAR("Год")
+}
+
+data class HistoryPoint(
+    val label: String,
+    val startMillis: Long,
+    val wifiBytes: Long = 0L,
+    val mobileBytes: Long = 0L,
+    val peakMbps: Float = 0f
+) {
+    val totalBytes: Long get() = wifiBytes + mobileBytes
+}
+
+data class NetworkDiag(
+    val transport: String = "Нет сети",
+    val networkName: String? = null,
+    val operatorName: String? = null,
+    val isMetered: Boolean = false,
+    val isVpn: Boolean = false,
+    val linkSpeedMbps: Int = 0,
+    val band: String? = null,
+    val wifiSignal: Int = -1,
+    val rssiDbm: Int = 0,
+    val ipv4: List<String> = emptyList(),
+    val ipv6: List<String> = emptyList(),
+    val dns: List<String> = emptyList()
+)
+
 data class AppUsage(
     val packageName: String,
     val label: String,
