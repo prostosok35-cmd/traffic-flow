@@ -17,6 +17,7 @@ import com.freebuff.trafficflow.data.TrafficRepository
 import com.freebuff.trafficflow.data.UsageTotals
 import com.freebuff.trafficflow.ui.formatBytes
 import com.freebuff.trafficflow.ui.formatSpeed
+import com.freebuff.trafficflow.ui.formatTemp
 import com.freebuff.trafficflow.ui.tierAccentArgb
 import com.freebuff.trafficflow.ui.overlay.TrafficBubble
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,9 @@ class TrafficMonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_TOGGLE_TEMP) {
+            repository.showTemperature = !repository.showTemperature
+        }
         startForeground(NOTIFICATION_ID, buildNotification("0.0", quiet = true))
         applyOverlay()
         if (tickJob == null) {
@@ -108,20 +112,23 @@ class TrafficMonitorService : Service() {
                 }
             }
         }
-        updateBubble()
-        updateNotification()
+        val temperature = if (repository.showTemperature) repository.temperatureC() else null
+        updateBubble(temperature)
+        updateNotification(temperature)
     }
 
-    private fun updateBubble() {
+    private fun updateBubble(temperature: Float?) {
         val view = bubble ?: return
         val mode = repository.overlayMode
-        view.showSpeedOnly(mode != 2)
-        view.showDetailOnly(mode != 1)
+        val tempText = temperature?.let { formatTemp(it) }
         val detail = when {
-            mode == 1 -> ""
+            mode == 1 -> tempText ?: ""
             !repository.hasUsageAccess() -> "нет доступа к статистике"
-            else -> "сегодня ${formatBytes(totals.totalBytes)}"
+            else -> listOfNotNull("сегодня ${formatBytes(totals.totalBytes)}", tempText)
+                .joinToString(" · ")
         }
+        view.showSpeedOnly(mode != 2)
+        view.showDetailOnly(mode != 1 || !tempText.isNullOrBlank())
         view.update(
             speed = "${formatSpeed(speedMbps)} Мбит/с",
             detail = detail,
@@ -129,13 +136,19 @@ class TrafficMonitorService : Service() {
         )
     }
 
-    private fun updateNotification() {
+    private fun updateNotification(temperature: Float?) {
         val quiet = !repository.notificationEnabled
         val title = if (quiet) "Traffic Flow работает" else "${formatSpeed(speedMbps)} Мбит/с"
+        val tempText = temperature?.let { formatTemp(it) }
         val text = if (quiet) {
             "Счётчик идёт в фоне. Откройте приложение, чтобы включить живые цифры в шторке."
         } else {
-            "Сегодня ${formatBytes(totals.totalBytes)} · Wi-Fi ${formatBytes(totals.wifiBytes)} · Моб. ${formatBytes(totals.mobileBytes)}"
+            listOfNotNull(
+                "Сегодня ${formatBytes(totals.totalBytes)}",
+                "Wi-Fi ${formatBytes(totals.wifiBytes)}",
+                "Моб. ${formatBytes(totals.mobileBytes)}",
+                tempText
+            ).joinToString(" · ")
         }
         runCatching {
             notificationManager.notify(NOTIFICATION_ID, buildNotification(title, quiet, text))
@@ -153,6 +166,13 @@ class TrafficMonitorService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val toggleTemp = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, TrafficMonitorService::class.java).setAction(ACTION_TOGGLE_TEMP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val tempAction = if (repository.showTemperature) "Скрыть температуру" else "Показать температуру"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_flow)
             .setContentTitle(title)
@@ -165,6 +185,7 @@ class TrafficMonitorService : Service() {
             .setColor(0xFF4EF2E2.toInt())
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(open)
+            .addAction(R.drawable.ic_stat_flow, tempAction, toggleTemp)
             .build()
     }
 
@@ -191,6 +212,7 @@ class TrafficMonitorService : Service() {
     companion object {
         private const val CHANNEL_ID = "traffic_flow_live"
         private const val NOTIFICATION_ID = 4211
+        private const val ACTION_TOGGLE_TEMP = "com.freebuff.trafficflow.action.TOGGLE_TEMP"
 
         fun start(context: Context) {
             val intent = Intent(context, TrafficMonitorService::class.java)

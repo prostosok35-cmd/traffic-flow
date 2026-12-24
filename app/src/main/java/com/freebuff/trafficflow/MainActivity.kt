@@ -50,7 +50,8 @@ class MainActivity : ComponentActivity() {
                     onDismissOnboarding = { viewModel.dismissOnboarding() },
                     onRefresh = { viewModel.refreshUsage() },
                     onHistoryRangeChange = { viewModel.selectHistoryRange(it) },
-                    onRunDiagnostics = { viewModel.runDiagnostics() }
+                    onRunDiagnostics = { viewModel.runDiagnostics() },
+                    onTemperatureToggle = { viewModel.setShowTemperature(it) }
                 )
             }
         }

@@ -43,7 +43,9 @@ data class DashboardState(
     val historyLoading: Boolean = false,
     val diag: NetworkDiag? = null,
     val latencyMs: Long? = null,
-    val pingInProgress: Boolean = false
+    val pingInProgress: Boolean = false,
+    val temperatureC: Float? = null,
+    val showTemperature: Boolean = true
 )
 
 const val HistorySize = 60
@@ -67,13 +69,15 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 showOnboarding = !repository.onboardingSeen,
                 overlayEnabled = repository.overlayEnabled,
                 notificationEnabled = repository.notificationEnabled,
-                overlayMode = repository.overlayMode
+                overlayMode = repository.overlayMode,
+                showTemperature = repository.showTemperature
             )
         }
         viewModelScope.launch {
             while (isActive) {
                 val sample = repository.sample()
                 val mbps = sample.totalBytesPerSec / 125_000f
+                val temperature = repository.temperatureC()
                 repository.updatePeak(mbps)
                 if (mbps > repository.recordMbps) {
                     repository.recordMbps = mbps
@@ -88,7 +92,8 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                         peakMbps = maxOf(current.peakMbps, mbps),
                         sessionBytes = current.sessionBytes + sample.totalBytesPerSec,
                         tier = speedTierFor(mbps),
-                        recordMbps = maxOf(current.recordMbps, mbps)
+                        recordMbps = maxOf(current.recordMbps, mbps),
+                        temperatureC = temperature
                     )
                 }
                 val now = System.currentTimeMillis()
@@ -187,6 +192,11 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     fun setNotificationEnabled(enabled: Boolean) {
         repository.notificationEnabled = enabled
         _state.update { it.copy(notificationEnabled = enabled) }
+    }
+
+    fun setShowTemperature(enabled: Boolean) {
+        repository.showTemperature = enabled
+        _state.update { it.copy(showTemperature = enabled) }
     }
 
     fun setOverlayMode(mode: Int) {
