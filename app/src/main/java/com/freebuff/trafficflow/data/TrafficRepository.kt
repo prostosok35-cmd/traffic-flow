@@ -117,23 +117,30 @@ class TrafficRepository(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun todayTotals(): UsageTotals {
-        val start = startOfTodayMillis()
+    fun monthTotals(): UsageTotals {
+        val start = startOfMonthMillis()
         val end = System.currentTimeMillis()
-        val wifi = queryDevice(ConnectivityManager.TYPE_WIFI, start, end)
-        val mobile = queryDevice(ConnectivityManager.TYPE_MOBILE, start, end)
+        val wifi = deviceTotal(ConnectivityManager.TYPE_WIFI, start, end)
+        val mobile = deviceTotal(ConnectivityManager.TYPE_MOBILE, start, end)
         return UsageTotals(wifiBytes = wifi, mobileBytes = mobile)
     }
 
     fun topApps(limit: Int): List<AppUsage> {
         val manager = statsManager ?: return emptyList()
-        val start = startOfTodayMillis()
+        val start = startOfMonthMillis()
         val end = System.currentTimeMillis()
         val mobile = HashMap<Int, Long>()
         val wifi = HashMap<Int, Long>()
 
         collectUidTotals(manager, ConnectivityManager.TYPE_WIFI, start, end, wifi)
         collectUidTotals(manager, ConnectivityManager.TYPE_MOBILE, start, end, mobile)
+
+        // System uids are grouped in one row, so their traffic is not lost.
+        for (map in listOf(wifi, mobile)) {
+            val systemTotal = map.filterKeys { it < 10000 }.values.sum()
+            map.keys.removeAll { it < 10000 }
+            if (systemTotal > 0L) map[SYSTEM_UID] = systemTotal
+        }
 
         val packageManager = context.packageManager
         val ownPackage = context.packageName
@@ -148,6 +155,16 @@ class TrafficRepository(private val context: Context) {
             .filter { it.bytes > 0L }
             .sortedByDescending { it.bytes }
             .take(limit)
+    }
+
+    /** Adds up the traffic of every uid for a transport. Used as a total when the device query fails. */
+    private fun deviceTotal(type: Int, start: Long, end: Long): Long {
+        val direct = queryDevice(type, start, end)
+        if (direct > 0L) return direct
+        val perUid = HashMap<Int, Long>()
+        val manager = statsManager ?: return 0L
+        collectUidTotals(manager, type, start, end, perUid)
+        return perUid.values.sum()
     }
 
     fun history(range: HistoryRange): List<HistoryPoint> {
@@ -426,6 +443,16 @@ class TrafficRepository(private val context: Context) {
         }
     }
 
+    fun startOfMonthMillis(): Long {
+        val calendar = Calendar.getInstance()
+        calendar.set(Calendar.DAY_OF_MONTH, 1)
+        calendar.set(Calendar.HOUR_OF_DAY, 0)
+        calendar.set(Calendar.MINUTE, 0)
+        calendar.set(Calendar.SECOND, 0)
+        calendar.set(Calendar.MILLISECOND, 0)
+        return calendar.timeInMillis
+    }
+
     fun startOfTodayMillis(): Long {
         val calendar = Calendar.getInstance()
         calendar.set(Calendar.HOUR_OF_DAY, 0)
@@ -442,10 +469,30 @@ class TrafficRepository(private val context: Context) {
         wifiBytes: Long,
         ownPackage: String
     ): AppUsage? {
-        if (uid < 10000) return null
-        val packages = packageManager.getPackagesForUid(uid) ?: return null
-        val packageName = packages.firstOrNull() ?: return null
+        if (uid == SYSTEM_UID) {
+            return AppUsage(
+                packageName = "system",
+                label = "Системные службы",
+                bytes = mobileBytes + wifiBytes,
+                mobileBytes = mobileBytes,
+                wifiBytes = wifiBytes,
+                icon = null
+            )
+        }
+        val packages = packageManager.getPackagesForUid(uid)
+        val packageName = packages?.firstOrNull()
         if (packageName == ownPackage) return null
+        if (packageName == null) {
+            // The app was removed, or its package is hidden. Keep its traffic visible.
+            return AppUsage(
+                packageName = "uid:$uid",
+                label = "Удалённое приложение",
+                bytes = mobileBytes + wifiBytes,
+                mobileBytes = mobileBytes,
+                wifiBytes = wifiBytes,
+                icon = null
+            )
+        }
         val info = try {
             packageManager.getApplicationInfo(packageName, 0)
         } catch (throwable: Throwable) {
@@ -479,34 +526,51 @@ class TrafficRepository(private val context: Context) {
         end: Long,
         target: HashMap<Int, Long>
     ) {
-        var stats: NetworkStats? = null
-        try {
-            stats = manager.querySummary(type, null, start, end)
-            val bucket = NetworkStats.Bucket()
-            while (stats.hasNextBucket()) {
-                stats.getNextBucket(bucket)
-                val bytes = bucket.rxBytes + bucket.txBytes
-                target[bucket.uid] = (target[bucket.uid] ?: 0L) + bytes
-            }
-        } catch (throwable: Throwable) {
-            // No access or no data for this transport.
-        } finally {
+        // On some Android versions the mobile query fails with a null subscriber id.
+        // Try null first, then an empty id.
+        for (subscriberId in SUBSCRIBER_IDS) {
+            val local = HashMap<Int, Long>()
+            var stats: NetworkStats? = null
             try {
-                stats?.close()
+                stats = manager.querySummary(type, subscriberId, start, end)
+                val bucket = NetworkStats.Bucket()
+                while (stats.hasNextBucket()) {
+                    stats.getNextBucket(bucket)
+                    val bytes = bucket.rxBytes + bucket.txBytes
+                    local[bucket.uid] = (local[bucket.uid] ?: 0L) + bytes
+                }
             } catch (throwable: Throwable) {
-                // Ignore close errors.
+                local.clear()
+            } finally {
+                try {
+                    stats?.close()
+                } catch (throwable: Throwable) {
+                    // Ignore close errors.
+                }
+            }
+            if (local.isNotEmpty()) {
+                for ((uid, bytes) in local) {
+                    target[uid] = (target[uid] ?: 0L) + bytes
+                }
+                return
             }
         }
     }
 
     private fun queryDevice(type: Int, start: Long, end: Long): Long {
         val manager = statsManager ?: return 0L
-        return try {
-            val bucket = manager.querySummaryForDevice(type, null, start, end) ?: return 0L
-            bucket.rxBytes + bucket.txBytes
-        } catch (throwable: Throwable) {
-            0L
+        for (subscriberId in SUBSCRIBER_IDS) {
+            try {
+                val bucket = manager.querySummaryForDevice(type, subscriberId, start, end)
+                if (bucket != null) {
+                    val bytes = bucket.rxBytes + bucket.txBytes
+                    if (bytes > 0L) return bytes
+                }
+            } catch (throwable: Throwable) {
+                // Try the next subscriber id variant.
+            }
         }
+        return 0L
     }
 
     private fun readTotalRx(): Long = TrafficStats.getTotalRxBytes().coerceAtLeast(0L)
@@ -514,7 +578,9 @@ class TrafficRepository(private val context: Context) {
     private fun readTotalTx(): Long = TrafficStats.getTotalTxBytes().coerceAtLeast(0L)
 
     companion object {
-        private const val KEY_QUOTA = "daily_quota_bytes"
+        private const val KEY_QUOTA = "monthly_quota_bytes"
+        private const val SYSTEM_UID = -1
+        private val SUBSCRIBER_IDS: List<String?> = listOf(null, "")
         private const val KEY_RECORD = "record_mbps"
         private const val KEY_ONBOARDING = "onboarding_seen"
         private const val KEY_OVERLAY = "overlay_enabled"
@@ -523,7 +589,7 @@ class TrafficRepository(private val context: Context) {
         private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_OVERLAY_X = "overlay_x"
         private const val KEY_OVERLAY_Y = "overlay_y"
-        private const val DEFAULT_QUOTA = 5L * 1024L * 1024L * 1024L
+        private const val DEFAULT_QUOTA = 50L * 1024L * 1024L * 1024L
         private const val HOUR_MS = 60L * 60L * 1000L
         private const val LATENCY_URL = "https://connectivitycheck.gstatic.com/generate_204"
         const val MODE_BOTH = 0
