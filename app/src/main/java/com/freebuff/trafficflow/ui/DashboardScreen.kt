@@ -55,9 +55,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
 import com.freebuff.trafficflow.DashboardState
 import com.freebuff.trafficflow.data.AppUsage
+import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.SpeedTier
 import com.freebuff.trafficflow.ui.components.GlassCard
+import com.freebuff.trafficflow.ui.components.HistoryCard
 import com.freebuff.trafficflow.ui.components.LimitDisplayCard
+import com.freebuff.trafficflow.ui.components.NetworkDiagCard
 import com.freebuff.trafficflow.ui.components.LiveDot
 import com.freebuff.trafficflow.ui.components.OnboardingOverlay
 import com.freebuff.trafficflow.ui.components.SpeedGauge
@@ -82,7 +85,9 @@ fun DashboardScreen(
     onNotificationToggle: (Boolean) -> Unit,
     onOverlayModeChange: (Int) -> Unit,
     onDismissOnboarding: () -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onHistoryRangeChange: (HistoryRange) -> Unit = {},
+    onRunDiagnostics: () -> Unit = {}
 ) {
     val colors = tierColors(state.tier)
     val transition = rememberInfiniteTransition(label = "background")
@@ -292,6 +297,14 @@ fun DashboardScreen(
                 }
             }
 
+            HistoryCard(
+                range = state.historyRange,
+                points = state.trafficHistory,
+                loading = state.historyLoading,
+                colors = colors,
+                onRangeChange = onHistoryRangeChange
+            )
+
             LimitDisplayCard(
                 quotaBytes = state.quotaBytes,
                 overlayEnabled = state.overlayEnabled,
@@ -339,6 +352,14 @@ fun DashboardScreen(
                     }
                 }
             }
+
+            NetworkDiagCard(
+                diag = state.diag,
+                latencyMs = state.latencyMs,
+                pinging = state.pingInProgress,
+                colors = colors,
+                onCheck = onRunDiagnostics
+            )
 
             Text(
                 text = "Данные считаются на телефоне и никуда не уходят.\nСкорость обновляется каждую секунду.",
