@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   diag:
@@ -17,7 +17,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build and show errors
+      - name: Build and commit errors
         run: |
           gradle :app:compileDebugKotlin --no-daemon > /tmp/b.log 2>&1 || true
-          { echo '=== ERRORS ==='; grep -nE '^e: |error:|FAILED|What went wrong|Caused by' /tmp/b.log | head -40; echo; echo '=== TAIL ==='; tail -40 /tmp/b.log; } >> "$GITHUB_STEP_SUMMARY"
+          { grep -nE '^e: |error:|FAILED|What went wrong|Caused by|Unresolved' /tmp/b.log | head -60; echo '--- TAIL ---'; tail -40 /tmp/b.log; } > diag.log
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add diag.log
+          git commit -m "diag: build errors" || true
+          git push
