@@ -44,7 +44,7 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 
 private const val GB = 1024L * 1024L * 1024L
-private val Presets = listOf(1L, 5L, 10L, 50L)
+private val Presets = listOf(10L, 30L, 50L, 100L)
 
 private fun limitLabel(bytes: Long): String {
     if (bytes <= 0L) return "∞"
@@ -80,13 +80,13 @@ fun LimitDisplayCard(
                 color = TextMain
             )
             Text(
-                text = "Порог за день и место, где видно цифры",
+                text = "Порог за месяц и место, где видно цифры",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                 color = TextMuted
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "ДНЕВНОЙ ЛИМИТ",
+                text = "МЕСЯЧНЫЙ ЛИМИТ",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted
             )
@@ -201,7 +201,7 @@ private fun CustomLimitDialog(
 ) {
     val gb = GB.toFloat()
     var value by remember {
-        mutableFloatStateOf(if (initialBytes > 0L) initialBytes / gb else 10f)
+        mutableFloatStateOf(if (initialBytes > 0L) initialBytes / gb else 50f)
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -218,9 +218,9 @@ private fun CustomLimitDialog(
                 )
                 Spacer(Modifier.height(6.dp))
                 Slider(
-                    value = value.coerceIn(0.5f, 300f),
+                    value = value.coerceIn(0.5f, 500f),
                     onValueChange = { raw -> value = (raw * 2f).roundToInt() / 2f },
-                    valueRange = 0.5f..300f,
+                    valueRange = 0.5f..500f,
                     colors = SliderDefaults.colors(
                         thumbColor = accent,
                         activeTrackColor = accent,
@@ -228,7 +228,7 @@ private fun CustomLimitDialog(
                     )
                 )
                 Text(
-                    text = "От 0,5 до 300 ГБ. Нужно больше или вообще без порога — есть кнопка «Без лимита».",
+                    text = "От 0,5 до 500 ГБ в месяц. Нужно больше или вообще без порога — есть кнопка «Без лимита».",
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 11.sp),
                     color = TextMuted
                 )
