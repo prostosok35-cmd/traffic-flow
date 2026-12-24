@@ -16,6 +16,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Отдельный id, чтобы debug- и release-APK ставились рядом без конфликта
+            applicationIdSuffix = ".debug"
+        }
+
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
