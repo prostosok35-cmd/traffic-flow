@@ -4,7 +4,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 
 data class SpeedSample(
     val rxBytesPerSec: Long,
-    val txBytesPerSec: Long
+    val txBytesPerSec: Long,
+    val bytes: Long = 0L
 ) {
     val totalBytesPerSec: Long get() = rxBytesPerSec + txBytesPerSec
 }

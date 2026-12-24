@@ -88,7 +88,8 @@ class TrafficRepository(private val context: Context) {
         val seconds = deltaMs / 1000.0
         return SpeedSample(
             rxBytesPerSec = (deltaRx / seconds).toLong(),
-            txBytesPerSec = (deltaTx / seconds).toLong()
+            txBytesPerSec = (deltaTx / seconds).toLong(),
+            bytes = deltaRx + deltaTx
         )
     }
 
@@ -243,7 +244,8 @@ class TrafficRepository(private val context: Context) {
             val zones = java.io.File("/sys/class/thermal")
                 .listFiles { file -> file.name.startsWith("thermal_zone") }
                 ?: return null
-            var best: Float? = null
+            var bestRelevant: Float? = null
+            var bestAny: Float? = null
             for (zone in zones) {
                 val raw = try {
                     java.io.File(zone, "temp").readText().trim().toFloatOrNull()
@@ -259,11 +261,12 @@ class TrafficRepository(private val context: Context) {
                 }
                 val relevant = type.contains("cpu") || type.contains("soc") ||
                     type.contains("battery") || type.contains("gpu") || type.contains("ap")
-                if (relevant || best == null) {
-                    best = maxOf(best ?: 0f, celsius)
+                bestAny = maxOf(bestAny ?: celsius, celsius)
+                if (relevant) {
+                    bestRelevant = maxOf(bestRelevant ?: celsius, celsius)
                 }
             }
-            best
+            bestRelevant ?: bestAny
         } catch (throwable: Throwable) {
             null
         }
