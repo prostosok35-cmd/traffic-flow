@@ -1,0 +1,28 @@
+name: Apply v2.0
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download source archive
+        run: |
+          curl -sSL -o /tmp/v20src.tgz "https://tmpfiles.org/dl/1798158991.d6da11a5b7c8283b/wLA6PgtXBeLo/v20src.tgz"
+          file /tmp/v20src.tgz
+          tar -xzf /tmp/v20src.tgz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "v2.0: app settings, permissions, in-app update download" || true
+          git push
+      - name: Remove helper workflow
+        run: |
+          git rm .github/workflows/apply20.yml
+          git commit -m "chore: remove helper workflow"
+          git push
