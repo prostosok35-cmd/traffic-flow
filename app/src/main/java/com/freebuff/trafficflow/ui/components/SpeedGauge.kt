@@ -1,5 +1,6 @@
 package com.freebuff.trafficflow.ui.components
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -36,7 +37,7 @@ import com.freebuff.trafficflow.ui.formatSpeed
 import com.freebuff.trafficflow.ui.theme.NumberStyle
 import com.freebuff.trafficflow.ui.theme.TextMain
 import com.freebuff.trafficflow.ui.theme.TextMuted
-import com.freebuff.trafficflow.ui.tierColors
+import com.freebuff.trafficflow.ui.rememberTierColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
@@ -59,7 +60,7 @@ fun SpeedGauge(
     tier: SpeedTier,
     modifier: Modifier = Modifier
 ) {
-    val colors = tierColors(tier)
+    val colors = rememberTierColors(tier)
     val animatedFraction by animateFloatAsState(
         targetValue = speedFraction(mbps),
         animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
@@ -179,12 +180,18 @@ fun SpeedGauge(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(
-                text = tier.title.uppercase(),
-                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                color = colors.last(),
-                textAlign = TextAlign.Center
-            )
+            Crossfade(
+                targetState = tier.title.uppercase(),
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "tierTitle"
+            ) { title ->
+                Text(
+                    text = title,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = colors.last(),
+                    textAlign = TextAlign.Center
+                )
+            }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = formatSpeed(mbps),

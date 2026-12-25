@@ -18,10 +18,10 @@ import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.NetworkDiag
 import com.freebuff.trafficflow.data.SpeedTier
 import com.freebuff.trafficflow.data.SvixWebhookNotifier
+import com.freebuff.trafficflow.data.TierSmoother
 import com.freebuff.trafficflow.data.TrafficRepository
 import com.freebuff.trafficflow.data.UpdateInfo
 import com.freebuff.trafficflow.data.UsageTotals
-import com.freebuff.trafficflow.data.speedTierFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -58,6 +58,7 @@ data class DashboardState(
     val pingInProgress: Boolean = false,
     val temperatureC: Float? = null,
     val showTemperature: Boolean = true,
+    val showPing: Boolean = true,
     val pingMs: Long? = null,
     val pingHistory: List<Long> = emptyList(),
     val dailyReports: List<DailyReport> = emptyList(),
@@ -90,6 +91,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     private var lastDailyCheck: Long = 0L
     private var tickCount: Long = 0L
     private var downloadJob: Job? = null
+    private val tierSmoother = TierSmoother()
 
     private val app: Application get() = getApplication()
 
@@ -104,6 +106,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 notificationEnabled = repository.notificationEnabled,
                 overlayMode = repository.overlayMode,
                 showTemperature = repository.showTemperature,
+                showPing = repository.showPing,
                 autoUpdateCheck = repository.autoUpdateCheck,
                 overlayPermission = hasOverlayPermission(),
                 notificationPermission = hasNotificationPermission(),
@@ -115,6 +118,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 val sample = repository.sample()
                 val mbps = sample.totalBytesPerSec / 125_000f
                 val temperature = withContext(Dispatchers.IO) { repository.temperatureC() }
+                val tier = tierSmoother.update(mbps, SystemClock.elapsedRealtime())
                 repository.updatePeak(mbps)
                 if (mbps > repository.recordMbps) {
                     repository.recordMbps = mbps
@@ -128,7 +132,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                         history = history,
                         peakMbps = maxOf(current.peakMbps, mbps),
                         sessionBytes = current.sessionBytes + sample.bytes,
-                        tier = speedTierFor(mbps),
+                        tier = tier,
                         recordMbps = maxOf(current.recordMbps, mbps),
                         temperatureC = temperature
                     )
@@ -228,6 +232,9 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun dismissUpdate() {
+        val download = _state.value.download
+        // Keep the release info while the download panel needs it for retry.
+        if (download.phase == DownloadPhase.DOWNLOADING || download.phase == DownloadPhase.DONE) return
         val version = _state.value.update?.version ?: return
         repository.dismissedUpdateVersion = version
         _state.update { it.copy(update = null) }
@@ -341,6 +348,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 notificationEnabled = repository.notificationEnabled,
                 overlayMode = repository.overlayMode,
                 showTemperature = repository.showTemperature,
+                showPing = repository.showPing,
                 overlayPermission = hasOverlayPermission(),
                 notificationPermission = hasNotificationPermission(),
                 installPermission = canInstallPackages()
@@ -469,6 +477,11 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(showTemperature = enabled) }
     }
 
+    fun setShowPing(enabled: Boolean) {
+        repository.showPing = enabled
+        _state.update { it.copy(showPing = enabled) }
+    }
+
     fun setOverlayMode(mode: Int) {
         repository.overlayMode = mode
         _state.update { it.copy(overlayMode = mode) }
@@ -488,6 +501,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                     notificationEnabled = repository.notificationEnabled,
                     overlayMode = repository.overlayMode,
                     showTemperature = repository.showTemperature,
+                    showPing = repository.showPing,
                     quotaBytes = repository.quotaBytes,
                     autoUpdateCheck = repository.autoUpdateCheck,
                     overlayPermission = hasOverlayPermission(),

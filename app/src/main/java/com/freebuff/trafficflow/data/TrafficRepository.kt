@@ -65,6 +65,10 @@ class TrafficRepository(private val context: Context) {
         get() = prefs.getBoolean(KEY_TEMPERATURE, true)
         set(value) = prefs.edit().putBoolean(KEY_TEMPERATURE, value).apply()
 
+    var showPing: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_PING, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_PING, value).apply()
+
     var overlayMode: Int
         get() = prefs.getInt(KEY_OVERLAY_MODE, MODE_BOTH)
         set(value) = prefs.edit().putInt(KEY_OVERLAY_MODE, value).apply()
@@ -664,6 +668,10 @@ class TrafficRepository(private val context: Context) {
         onProgress: (downloaded: Long, total: Long, speedBytesPerSec: Long) -> Unit
     ): String? {
         val dir = File(context.filesDir, "updates").apply { mkdirs() }
+        // Only the newest APK is kept, so old downloads do not pile up.
+        dir.listFiles()?.forEach { file ->
+            if (file.name != fileName && !file.name.endsWith(".part")) file.delete()
+        }
         val outFile = File(dir, fileName)
         val temp = File(dir, "$fileName.part")
         var connection: HttpURLConnection? = null
@@ -911,6 +919,7 @@ class TrafficRepository(private val context: Context) {
         private const val KEY_OVERLAY = "overlay_enabled"
         private const val KEY_NOTIFICATION = "notification_enabled"
         private const val KEY_TEMPERATURE = "show_temperature"
+        private const val KEY_SHOW_PING = "show_ping"
         private const val KEY_OVERLAY_MODE = "overlay_mode"
         private const val KEY_OVERLAY_X = "overlay_x"
         private const val KEY_OVERLAY_Y = "overlay_y"

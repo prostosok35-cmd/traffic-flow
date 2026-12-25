@@ -60,12 +60,14 @@ fun LimitDisplayCard(
     notificationEnabled: Boolean,
     overlayMode: Int,
     showTemperature: Boolean = true,
+    showPing: Boolean = true,
     colors: List<Color>,
     onQuotaChange: (Long) -> Unit,
     onOverlayToggle: (Boolean) -> Unit,
     onNotificationToggle: (Boolean) -> Unit,
     onOverlayModeChange: (Int) -> Unit,
-    onTemperatureToggle: (Boolean) -> Unit = {}
+    onTemperatureToggle: (Boolean) -> Unit = {},
+    onPingToggle: (Boolean) -> Unit = {}
 ) {
     val accent = colors.last()
     var customOpen by remember { mutableStateOf(false) }
@@ -175,6 +177,15 @@ fun LimitDisplayCard(
                 checked = showTemperature,
                 accent = accent,
                 onToggle = onTemperatureToggle
+            )
+
+            Spacer(Modifier.height(14.dp))
+            ToggleRow(
+                title = "Пинг",
+                subtitle = "Задержка сети в миллисекундах в плавающем окне и в шторке. Проверяется раз в 30 секунд.",
+                checked = showPing,
+                accent = accent,
+                onToggle = onPingToggle
             )
         }
     }

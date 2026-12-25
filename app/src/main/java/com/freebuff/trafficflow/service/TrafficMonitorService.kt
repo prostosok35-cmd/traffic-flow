@@ -13,6 +13,8 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import com.freebuff.trafficflow.MainActivity
 import com.freebuff.trafficflow.R
+import com.freebuff.trafficflow.data.SpeedTier
+import com.freebuff.trafficflow.data.TierSmoother
 import com.freebuff.trafficflow.data.TrafficRepository
 import com.freebuff.trafficflow.data.UsageTotals
 import com.freebuff.trafficflow.ui.formatBytes
@@ -47,7 +49,11 @@ class TrafficMonitorService : Service() {
     private var totals = UsageTotals()
     private var lastTotalsRefresh = 0L
     private var lastDailyCheck = 0L
+    private var lastPingCheck = 0L
+    private var pingMs: Long? = null
     private var speedMbps = 0f
+    private val tierSmoother = TierSmoother()
+    private var heldTier: SpeedTier = SpeedTier.IDLE
     private var tickJob: Job? = null
 
     override fun onCreate() {
@@ -113,6 +119,7 @@ class TrafficMonitorService : Service() {
     private suspend fun tick() {
         val sample = repository.sample()
         speedMbps = sample.totalBytesPerSec / 125_000f
+        heldTier = tierSmoother.update(speedMbps, android.os.SystemClock.elapsedRealtime())
         repository.updatePeak(speedMbps)
         if (System.currentTimeMillis() - lastTotalsRefresh > 15_000L) {
             lastTotalsRefresh = System.currentTimeMillis()
@@ -134,26 +141,36 @@ class TrafficMonitorService : Service() {
                 runCatching { repository.ensureDailyReports() }
             }
         }
+        if (repository.showPing && now - lastPingCheck > 30_000L) {
+            lastPingCheck = now
+            scope.launch {
+                pingMs = withContext(Dispatchers.IO) { repository.probeLatency() }
+            }
+        }
         updateBubble(temperature)
         updateNotification(temperature)
     }
+
+    private fun pingText(): String? =
+        if (repository.showPing) pingMs?.let { "пинг $it мс" } else null
 
     private fun updateBubble(temperature: Float?) {
         val view = bubble ?: return
         val mode = repository.overlayMode
         val tempText = temperature?.let { formatTemp(it) }
+        val ping = pingText()
         val detail = when {
-            mode == 1 -> tempText ?: ""
+            mode == 1 -> listOfNotNull(tempText, ping).joinToString(" · ")
             !repository.hasUsageAccess() -> "нет доступа к статистике"
-            else -> listOfNotNull("за месяц ${formatBytes(totals.totalBytes)}", tempText)
+            else -> listOfNotNull("за месяц ${formatBytes(totals.totalBytes)}", tempText, ping)
                 .joinToString(" · ")
         }
         view.showSpeedOnly(mode != 2)
-        view.showDetailOnly(mode != 1 || !tempText.isNullOrBlank())
+        view.showDetailOnly(mode != 1 || !tempText.isNullOrBlank() || !ping.isNullOrBlank())
         view.update(
             speed = "${formatSpeed(speedMbps)} Мбит/с",
             detail = detail,
-            accent = tierAccentArgb(speedMbps)
+            accent = tierAccentArgb(heldTier)
         )
     }
 
@@ -161,6 +178,7 @@ class TrafficMonitorService : Service() {
         val quiet = !repository.notificationEnabled
         val title = if (quiet) "Traffic Flow работает" else "${formatSpeed(speedMbps)} Мбит/с"
         val tempText = temperature?.let { formatTemp(it) }
+        val ping = pingText()
         val text = if (quiet) {
             "Счётчик идёт в фоне. Откройте приложение, чтобы включить живые цифры в шторке."
         } else {
@@ -168,7 +186,8 @@ class TrafficMonitorService : Service() {
                 "За месяц ${formatBytes(totals.totalBytes)}",
                 "Wi-Fi ${formatBytes(totals.wifiBytes)}",
                 "Моб. ${formatBytes(totals.mobileBytes)}",
-                tempText
+                tempText,
+                ping
             ).joinToString(" · ")
         }
         runCatching {

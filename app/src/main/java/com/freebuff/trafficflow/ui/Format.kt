@@ -1,5 +1,10 @@
 package com.freebuff.trafficflow.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import com.freebuff.trafficflow.data.SpeedTier
 import com.freebuff.trafficflow.ui.theme.Amber
 import com.freebuff.trafficflow.ui.theme.Cyan
@@ -52,10 +57,29 @@ fun compareBytes(bytes: Long): String? {
 /** Same accent as the main gauge, but as a plain ARGB int for the overlay and notification. */
 fun tierAccentArgb(mbps: Float): Int = tierColors(speedTierFor(mbps)).last().toArgb()
 
+fun tierAccentArgb(tier: SpeedTier): Int = tierColors(tier).last().toArgb()
+
 fun tierColors(tier: SpeedTier): List<Color> = when (tier) {
     SpeedTier.IDLE -> listOf(Color(0xFF2C4A66), Color(0xFF3A5A8C))
     SpeedTier.CALM -> listOf(Cyan, Sky)
     SpeedTier.CRUISE -> listOf(Sky, Violet)
     SpeedTier.TURBO -> listOf(Violet, Amber)
     SpeedTier.HYPER -> listOf(Amber, Hot)
+}
+
+/** Tier palette that glides from one level to another instead of jumping. */
+@Composable
+fun rememberTierColors(tier: SpeedTier): List<Color> {
+    val target = tierColors(tier)
+    val first by animateColorAsState(
+        targetValue = target[0],
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "tierFirst"
+    )
+    val last by animateColorAsState(
+        targetValue = target[1],
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "tierLast"
+    )
+    return listOf(first, last)
 }

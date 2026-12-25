@@ -116,3 +116,31 @@ fun speedTierFor(mbps: Float): SpeedTier = when {
     mbps < 40f -> SpeedTier.TURBO
     else -> SpeedTier.HYPER
 }
+
+/**
+ * Keeps the shown speed level steady: a new level is accepted only when the speed
+ * stays in it for [holdMs]. Prevents the whole UI from flipping back and forth
+ * around a threshold.
+ */
+class TierSmoother(private val holdMs: Long = 1200L) {
+    private var current: SpeedTier = SpeedTier.IDLE
+    private var pending: SpeedTier? = null
+    private var pendingSince: Long = 0L
+
+    fun update(mbps: Float, nowMs: Long): SpeedTier {
+        val raw = speedTierFor(mbps)
+        if (raw == current) {
+            pending = null
+            return current
+        }
+        if (pending != raw) {
+            pending = raw
+            pendingSince = nowMs
+        }
+        if (nowMs - pendingSince >= holdMs) {
+            current = raw
+            pending = null
+        }
+        return current
+    }
+}

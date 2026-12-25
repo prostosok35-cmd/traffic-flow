@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
                     onHistoryRangeChange = { viewModel.selectHistoryRange(it) },
                     onRunDiagnostics = { viewModel.runDiagnostics() },
                     onTemperatureToggle = { viewModel.setShowTemperature(it) },
+                    onPingToggle = { viewModel.setShowPing(it) },
                     onUpdateClick = { viewModel.startDownload() },
                     onUpdateDismiss = { viewModel.dismissUpdate() },
                     onOpenSettings = { viewModel.openSettings() },

@@ -96,6 +96,7 @@ fun DashboardScreen(
     onHistoryRangeChange: (HistoryRange) -> Unit = {},
     onRunDiagnostics: () -> Unit = {},
     onTemperatureToggle: (Boolean) -> Unit = {},
+    onPingToggle: (Boolean) -> Unit = {},
     onUpdateClick: () -> Unit = {},
     onUpdateDismiss: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
@@ -111,7 +112,7 @@ fun DashboardScreen(
     onRetryDownload: () -> Unit = {},
     onDismissDownload: () -> Unit = {}
 ) {
-    val colors = tierColors(state.tier)
+    val colors = rememberTierColors(state.tier)
     val transition = rememberInfiniteTransition(label = "background")
     val drift by transition.animateFloat(
         initialValue = 0f,
@@ -345,12 +346,14 @@ fun DashboardScreen(
                 notificationEnabled = state.notificationEnabled,
                 overlayMode = state.overlayMode,
                 showTemperature = state.showTemperature,
+                showPing = state.showPing,
                 colors = colors,
                 onQuotaChange = onQuotaChange,
                 onOverlayToggle = onOverlayToggle,
                 onNotificationToggle = onNotificationToggle,
                 onOverlayModeChange = onOverlayModeChange,
-                onTemperatureToggle = onTemperatureToggle
+                onTemperatureToggle = onTemperatureToggle,
+                onPingToggle = onPingToggle
             )
 
             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -452,6 +455,7 @@ private fun appAccent(index: Int): Color = when (index % 4) {
 
 @Composable
 private fun Header(tier: SpeedTier, active: Boolean, onOpenSettings: () -> Unit) {
+    val headerColors = rememberTierColors(tier)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -460,7 +464,7 @@ private fun Header(tier: SpeedTier, active: Boolean, onOpenSettings: () -> Unit)
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(tierColors(tier))),
+                .background(Brush.linearGradient(headerColors)),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(20.dp)) {
