@@ -1,0 +1,28 @@
+name: Apply v2.0b
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download source archive
+        run: |
+          curl -sSL -o /tmp/v20b.tgz "https://tmpfiles.org/dl/1798159650.09cbdf0140622bb2/wgAZPzXkHaz9/v20b.tgz"
+          file /tmp/v20b.tgz
+          tar -xzf /tmp/v20b.tgz -C .
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add -A
+          git commit -m "v2.0: ping toggle in limit panel, smooth tier colors and flicker fix" || true
+          git push
+      - name: Remove helper workflow
+        run: |
+          git rm .github/workflows/apply20b.yml
+          git commit -m "chore: remove helper workflow"
+          git push
