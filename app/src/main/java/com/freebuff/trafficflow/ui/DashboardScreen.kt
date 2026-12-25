@@ -53,10 +53,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Icon
 import com.freebuff.trafficflow.DashboardState
 import com.freebuff.trafficflow.data.AppUsage
 import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.SpeedTier
+import com.freebuff.trafficflow.ui.components.DownloadOverlay
 import com.freebuff.trafficflow.ui.components.GlassCard
 import com.freebuff.trafficflow.ui.components.HistoryCard
 import com.freebuff.trafficflow.ui.components.LimitDisplayCard
@@ -64,6 +68,7 @@ import com.freebuff.trafficflow.ui.components.NetworkDiagCard
 import com.freebuff.trafficflow.ui.components.LiveDot
 import com.freebuff.trafficflow.ui.components.OnboardingOverlay
 import com.freebuff.trafficflow.ui.components.PingCard
+import com.freebuff.trafficflow.ui.components.SettingsOverlay
 import com.freebuff.trafficflow.ui.components.SpeedGauge
 import com.freebuff.trafficflow.ui.components.UpdateBanner
 import com.freebuff.trafficflow.ui.components.WaveChart
@@ -92,7 +97,19 @@ fun DashboardScreen(
     onRunDiagnostics: () -> Unit = {},
     onTemperatureToggle: (Boolean) -> Unit = {},
     onUpdateClick: () -> Unit = {},
-    onUpdateDismiss: () -> Unit = {}
+    onUpdateDismiss: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onCloseSettings: () -> Unit = {},
+    onCheckUpdate: () -> Unit = {},
+    onDownloadUpdate: () -> Unit = {},
+    onInstallUpdate: () -> Unit = {},
+    onAutoUpdateToggle: (Boolean) -> Unit = {},
+    onOpenUsagePermission: () -> Unit = {},
+    onOpenOverlayPermission: () -> Unit = {},
+    onOpenNotificationPermission: () -> Unit = {},
+    onOpenInstallPermission: () -> Unit = {},
+    onRetryDownload: () -> Unit = {},
+    onDismissDownload: () -> Unit = {}
 ) {
     val colors = tierColors(state.tier)
     val transition = rememberInfiniteTransition(label = "background")
@@ -147,7 +164,8 @@ fun DashboardScreen(
         ) {
             Header(
                 tier = state.tier,
-                active = state.mbps > 0.02f
+                active = state.mbps > 0.02f,
+                onOpenSettings = onOpenSettings
             )
 
             GlassCard(modifier = Modifier.fillMaxWidth()) {
@@ -400,6 +418,28 @@ fun DashboardScreen(
         if (state.showOnboarding) {
             OnboardingOverlay(onDismiss = onDismissOnboarding)
         }
+
+        if (state.settingsOpen) {
+            SettingsOverlay(
+                state = state,
+                onClose = onCloseSettings,
+                onCheckUpdate = onCheckUpdate,
+                onDownloadUpdate = onDownloadUpdate,
+                onInstallUpdate = onInstallUpdate,
+                onAutoUpdateToggle = onAutoUpdateToggle,
+                onOpenUsage = onOpenUsagePermission,
+                onOpenOverlay = onOpenOverlayPermission,
+                onOpenNotifications = onOpenNotificationPermission,
+                onOpenInstall = onOpenInstallPermission
+            )
+        }
+
+        DownloadOverlay(
+            download = state.download,
+            onInstall = onInstallUpdate,
+            onRetry = onRetryDownload,
+            onDismiss = onDismissDownload
+        )
     }
 }
 
@@ -411,7 +451,7 @@ private fun appAccent(index: Int): Color = when (index % 4) {
 }
 
 @Composable
-private fun Header(tier: SpeedTier, active: Boolean) {
+private fun Header(tier: SpeedTier, active: Boolean, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -461,6 +501,23 @@ private fun Header(tier: SpeedTier, active: Boolean) {
                 color = TextMuted
             )
         }
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
+                .clickable { onOpenSettings() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = "Настройки",
+                tint = TextMuted,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(8.dp))
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))

@@ -1,10 +1,18 @@
 package com.freebuff.trafficflow
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.freebuff.trafficflow.data.AppUsage
 import com.freebuff.trafficflow.data.DailyReport
+import com.freebuff.trafficflow.data.DownloadPhase
+import com.freebuff.trafficflow.data.DownloadState
 import com.freebuff.trafficflow.data.HistoryPoint
 import com.freebuff.trafficflow.data.HistoryRange
 import com.freebuff.trafficflow.data.NetworkDiag
@@ -15,6 +23,7 @@ import com.freebuff.trafficflow.data.UpdateInfo
 import com.freebuff.trafficflow.data.UsageTotals
 import com.freebuff.trafficflow.data.speedTierFor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,11 +61,20 @@ data class DashboardState(
     val pingMs: Long? = null,
     val pingHistory: List<Long> = emptyList(),
     val dailyReports: List<DailyReport> = emptyList(),
-    val update: UpdateInfo? = null
+    val update: UpdateInfo? = null,
+    val updateChecking: Boolean = false,
+    val updateMessage: String? = null,
+    val autoUpdateCheck: Boolean = true,
+    val download: DownloadState = DownloadState(),
+    val settingsOpen: Boolean = false,
+    val overlayPermission: Boolean = false,
+    val notificationPermission: Boolean = false,
+    val installPermission: Boolean = false
 )
 
 const val HistorySize = 60
 const val PING_HISTORY_SIZE = 24
+private const val AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
 class TrafficViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -71,6 +89,9 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
     private var lastHistoryRefresh: Long = 0L
     private var lastDailyCheck: Long = 0L
     private var tickCount: Long = 0L
+    private var downloadJob: Job? = null
+
+    private val app: Application get() = getApplication()
 
     init {
         _state.update {
@@ -82,7 +103,11 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                 overlayEnabled = repository.overlayEnabled,
                 notificationEnabled = repository.notificationEnabled,
                 overlayMode = repository.overlayMode,
-                showTemperature = repository.showTemperature
+                showTemperature = repository.showTemperature,
+                autoUpdateCheck = repository.autoUpdateCheck,
+                overlayPermission = hasOverlayPermission(),
+                notificationPermission = hasNotificationPermission(),
+                installPermission = canInstallPackages()
             )
         }
         viewModelScope.launch {
@@ -142,7 +167,7 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         refreshUsage()
         loadHistory(_state.value.historyRange)
         runDiagnostics()
-        checkUpdate()
+        maybeAutoCheck()
         viewModelScope.launch {
             val reports = withContext(Dispatchers.IO) {
                 repository.ensureDailyReports()
@@ -153,14 +178,52 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Asks GitHub for the latest release and shows the update panel when it is newer. */
-    private fun checkUpdate() {
+    /** Automatic check runs at start and on return, but not more than once every 6 hours. */
+    private fun maybeAutoCheck() {
+        if (!repository.autoUpdateCheck) return
+        val now = System.currentTimeMillis()
+        if (now - repository.lastUpdateCheck < AUTO_CHECK_INTERVAL_MS) return
+        checkUpdate(manual = false)
+    }
+
+    /** Asks GitHub for the latest release. Manual checks always show a result in settings. */
+    fun checkUpdate(manual: Boolean = false) {
+        if (_state.value.updateChecking) return
         viewModelScope.launch {
-            val release = withContext(Dispatchers.IO) { repository.fetchLatestRelease() } ?: return@launch
+            _state.update { it.copy(updateChecking = true, updateMessage = null) }
+            val release = withContext(Dispatchers.IO) { repository.fetchLatestRelease() }
+            repository.lastUpdateCheck = System.currentTimeMillis()
             val current = BuildConfig.VERSION_NAME
-            if (!repository.isNewerVersion(release.version, current)) return@launch
-            if (repository.dismissedUpdateVersion == release.version) return@launch
-            _state.update { it.copy(update = release) }
+            if (release == null) {
+                _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        updateMessage = if (manual) "Не удалось проверить обновление. Проверьте интернет и попробуйте снова." else null
+                    )
+                }
+                return@launch
+            }
+            if (!repository.isNewerVersion(release.version, current)) {
+                _state.update {
+                    it.copy(
+                        updateChecking = false,
+                        update = null,
+                        updateMessage = if (manual) "У вас последняя версия — $current" else null
+                    )
+                }
+                return@launch
+            }
+            if (!manual && repository.dismissedUpdateVersion == release.version) {
+                _state.update { it.copy(updateChecking = false) }
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    updateChecking = false,
+                    update = release,
+                    updateMessage = if (manual) "Доступна новая версия ${release.version}" else null
+                )
+            }
         }
     }
 
@@ -168,6 +231,136 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
         val version = _state.value.update?.version ?: return
         repository.dismissedUpdateVersion = version
         _state.update { it.copy(update = null) }
+    }
+
+    fun setAutoUpdateCheck(enabled: Boolean) {
+        repository.autoUpdateCheck = enabled
+        _state.update { it.copy(autoUpdateCheck = enabled) }
+    }
+
+    fun openSettings() {
+        _state.update {
+            it.copy(
+                settingsOpen = true,
+                overlayPermission = hasOverlayPermission(),
+                notificationPermission = hasNotificationPermission(),
+                installPermission = canInstallPackages()
+            )
+        }
+    }
+
+    fun closeSettings() {
+        _state.update { it.copy(settingsOpen = false) }
+    }
+
+    /** Starts the in-app download and streams progress into the animated panel. */
+    fun startDownload() {
+        val info = _state.value.update ?: return
+        if (_state.value.download.phase == DownloadPhase.DOWNLOADING) return
+        downloadJob?.cancel()
+        _state.update {
+            it.copy(
+                download = DownloadState(
+                    phase = DownloadPhase.DOWNLOADING,
+                    version = info.version,
+                    totalBytes = info.sizeBytes
+                )
+            )
+        }
+        downloadJob = viewModelScope.launch {
+            var lastEmit = 0L
+            val path = withContext(Dispatchers.IO) {
+                repository.downloadApk(info.apkUrl, "TrafficFlow-${info.version}.apk") { downloaded, total, speed ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastEmit >= 110L) {
+                        lastEmit = now
+                        _state.update { current ->
+                            val base = current.download
+                            val totalBytes = if (total > 0L) total else base.totalBytes
+                            val progress = if (totalBytes > 0L) {
+                                (downloaded.toFloat() / totalBytes).coerceIn(0f, 1f)
+                            } else {
+                                0f
+                            }
+                            current.copy(
+                                download = base.copy(
+                                    phase = DownloadPhase.DOWNLOADING,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = totalBytes,
+                                    progress = progress,
+                                    speedBytesPerSec = speed
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            if (path != null) {
+                _state.update { current ->
+                    val total = current.download.totalBytes.takeIf { it > 0L } ?: current.download.downloadedBytes
+                    current.copy(
+                        download = current.download.copy(
+                            phase = DownloadPhase.DONE,
+                            progress = 1f,
+                            downloadedBytes = total,
+                            totalBytes = total,
+                            speedBytesPerSec = 0L,
+                            filePath = path
+                        )
+                    )
+                }
+            } else {
+                _state.update { current ->
+                    current.copy(
+                        download = current.download.copy(
+                            phase = DownloadPhase.ERROR,
+                            speedBytesPerSec = 0L,
+                            message = "Не удалось скачать файл. Проверьте интернет и попробуйте снова."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryDownload() {
+        _state.update { it.copy(download = DownloadState()) }
+        startDownload()
+    }
+
+    fun dismissDownload() {
+        if (_state.value.download.phase == DownloadPhase.DOWNLOADING) return
+        _state.update { it.copy(download = DownloadState()) }
+    }
+
+    fun refreshPermissions() {
+        _state.update {
+            it.copy(
+                hasAccess = repository.hasUsageAccess(),
+                overlayEnabled = repository.overlayEnabled,
+                notificationEnabled = repository.notificationEnabled,
+                overlayMode = repository.overlayMode,
+                showTemperature = repository.showTemperature,
+                overlayPermission = hasOverlayPermission(),
+                notificationPermission = hasNotificationPermission(),
+                installPermission = canInstallPackages()
+            )
+        }
+    }
+
+    private fun hasOverlayPermission(): Boolean = Settings.canDrawOverlays(app)
+
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            app,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun canInstallPackages(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        return app.packageManager.canRequestPackageInstalls()
     }
 
     fun refreshUsage() {
@@ -295,11 +488,16 @@ class TrafficViewModel(application: Application) : AndroidViewModel(application)
                     notificationEnabled = repository.notificationEnabled,
                     overlayMode = repository.overlayMode,
                     showTemperature = repository.showTemperature,
-                    quotaBytes = repository.quotaBytes
+                    quotaBytes = repository.quotaBytes,
+                    autoUpdateCheck = repository.autoUpdateCheck,
+                    overlayPermission = hasOverlayPermission(),
+                    notificationPermission = hasNotificationPermission(),
+                    installPermission = canInstallPackages()
                 )
             }
             refreshUsage()
             runDiagnostics()
+            maybeAutoCheck()
             loadHistory(_state.value.historyRange)
             viewModelScope.launch {
                 val reports = withContext(Dispatchers.IO) {

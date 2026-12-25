@@ -74,7 +74,22 @@ data class UpdateInfo(
     val version: String,
     val notes: String,
     val apkUrl: String,
-    val releaseUrl: String
+    val releaseUrl: String,
+    val sizeBytes: Long = 0L
+)
+
+enum class DownloadPhase { IDLE, DOWNLOADING, DONE, ERROR }
+
+/** Live state of the in-app update download. */
+data class DownloadState(
+    val phase: DownloadPhase = DownloadPhase.IDLE,
+    val version: String = "",
+    val progress: Float = 0f,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L,
+    val message: String? = null,
+    val filePath: String? = null
 )
 
 data class AppUsage(

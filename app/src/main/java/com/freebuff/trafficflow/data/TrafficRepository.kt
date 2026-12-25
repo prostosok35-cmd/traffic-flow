@@ -18,6 +18,7 @@ import android.os.SystemClock
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.Inet6Address
@@ -79,6 +80,14 @@ class TrafficRepository(private val context: Context) {
     var dismissedUpdateVersion: String
         get() = prefs.getString(KEY_DISMISSED_UPDATE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_DISMISSED_UPDATE, value).apply()
+
+    var autoUpdateCheck: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, value).apply()
 
     @Synchronized
     fun sample(): SpeedSample {
@@ -613,6 +622,7 @@ class TrafficRepository(private val context: Context) {
             if (tag.isEmpty()) return null
             val releaseUrl = json.optString("html_url")
             var apkUrl: String? = null
+            var apkSize = 0L
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (index in 0 until assets.length()) {
@@ -620,6 +630,7 @@ class TrafficRepository(private val context: Context) {
                     val name = asset.optString("name")
                     if (name.endsWith(".apk", ignoreCase = true)) {
                         apkUrl = asset.optString("browser_download_url")
+                        apkSize = asset.optLong("size", 0L)
                         break
                     }
                 }
@@ -629,9 +640,90 @@ class TrafficRepository(private val context: Context) {
                 version = tag.trimStart('v', 'V'),
                 notes = json.optString("body").trim(),
                 apkUrl = apkUrl ?: releaseUrl,
-                releaseUrl = releaseUrl
+                releaseUrl = releaseUrl,
+                sizeBytes = apkSize
             )
         } catch (throwable: Throwable) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (throwable: Throwable) {
+                // Ignore close errors.
+            }
+        }
+    }
+
+    /**
+     * Downloads the release APK into internal storage and reports live progress.
+     * Returns the saved file path, or null when the download fails.
+     */
+    fun downloadApk(
+        url: String,
+        fileName: String,
+        onProgress: (downloaded: Long, total: Long, speedBytesPerSec: Long) -> Unit
+    ): String? {
+        val dir = File(context.filesDir, "updates").apply { mkdirs() }
+        val outFile = File(dir, fileName)
+        val temp = File(dir, "$fileName.part")
+        var connection: HttpURLConnection? = null
+        return try {
+            var current = URL(url)
+            var redirects = 0
+            while (true) {
+                connection = (current.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 10_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = false
+                    setRequestProperty("User-Agent", "TrafficFlow")
+                }
+                val code = connection.responseCode
+                if (code in 300..399) {
+                    val location = connection.getHeaderField("Location") ?: return null
+                    connection.disconnect()
+                    current = URL(current, location)
+                    redirects += 1
+                    if (redirects > 6) return null
+                    continue
+                }
+                if (code !in 200..299) return null
+                break
+            }
+            val conn = connection ?: return null
+            val total = conn.contentLengthLong.takeIf { it > 0L } ?: 0L
+            val started = SystemClock.elapsedRealtime()
+            var downloaded = 0L
+            var lastReport = 0L
+            conn.inputStream.use { source ->
+                temp.outputStream().use { target ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = source.read(buffer)
+                        if (read < 0) break
+                        target.write(buffer, 0, read)
+                        downloaded += read
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastReport >= 140L) {
+                            lastReport = now
+                            val seconds = ((now - started).coerceAtLeast(1L)) / 1000f
+                            onProgress(downloaded, total, (downloaded / seconds).toLong())
+                        }
+                    }
+                }
+            }
+            if (downloaded <= 0L) {
+                temp.delete()
+                return null
+            }
+            if (outFile.exists()) outFile.delete()
+            if (!temp.renameTo(outFile)) {
+                temp.delete()
+                return null
+            }
+            onProgress(downloaded, if (total > 0L) total else downloaded, 0L)
+            outFile.absolutePath
+        } catch (throwable: Throwable) {
+            temp.delete()
             null
         } finally {
             try {
@@ -806,6 +898,8 @@ class TrafficRepository(private val context: Context) {
     companion object {
         private const val KEY_QUOTA = "monthly_quota_bytes"
         private const val KEY_DISMISSED_UPDATE = "dismissed_update_version"
+        private const val KEY_AUTO_UPDATE = "auto_update_check"
+        private const val KEY_LAST_UPDATE_CHECK = "last_update_check"
         private const val KEY_DAILY_REPORTS = "daily_reports"
         private const val MAX_DAILY_REPORTS = 62
         private const val LATEST_RELEASE_URL =

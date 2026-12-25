@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.freebuff.trafficflow.service.TrafficMonitorService
 import com.freebuff.trafficflow.ui.DashboardScreen
 import com.freebuff.trafficflow.ui.theme.TrafficFlowTheme
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
             if (!granted) {
                 viewModel.setNotificationEnabled(false)
             }
+            viewModel.refreshPermissions()
             syncMonitor()
         }
 
@@ -52,12 +54,20 @@ class MainActivity : ComponentActivity() {
                     onHistoryRangeChange = { viewModel.selectHistoryRange(it) },
                     onRunDiagnostics = { viewModel.runDiagnostics() },
                     onTemperatureToggle = { viewModel.setShowTemperature(it) },
-                    onUpdateClick = {
-                        val url = viewModel.state.value.update?.apkUrl
-                        if (!url.isNullOrBlank()) openLink(url)
-                        viewModel.dismissUpdate()
-                    },
-                    onUpdateDismiss = { viewModel.dismissUpdate() }
+                    onUpdateClick = { viewModel.startDownload() },
+                    onUpdateDismiss = { viewModel.dismissUpdate() },
+                    onOpenSettings = { viewModel.openSettings() },
+                    onCloseSettings = { viewModel.closeSettings() },
+                    onCheckUpdate = { viewModel.checkUpdate(manual = true) },
+                    onDownloadUpdate = { viewModel.startDownload() },
+                    onInstallUpdate = { installDownloadedApk() },
+                    onAutoUpdateToggle = { viewModel.setAutoUpdateCheck(it) },
+                    onOpenUsagePermission = { openUsageAccessSettings() },
+                    onOpenOverlayPermission = { openOverlaySettings() },
+                    onOpenNotificationPermission = { openNotificationSettings() },
+                    onOpenInstallPermission = { openInstallSettings() },
+                    onRetryDownload = { viewModel.retryDownload() },
+                    onDismissDownload = { viewModel.dismissDownload() }
                 )
             }
         }
@@ -102,6 +112,60 @@ class MainActivity : ComponentActivity() {
             TrafficMonitorService.start(this)
         } else {
             TrafficMonitorService.stop(this)
+        }
+    }
+
+    private fun installDownloadedApk() {
+        val path = viewModel.state.value.download.filePath ?: return
+        val file = java.io.File(path)
+        if (!file.exists()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            openInstallSettings()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (throwable: Throwable) {
+            // No package installer on the device.
+        }
+    }
+
+    private fun openInstallSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (throwable: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (ignored: Throwable) {
+                // Nothing else to open.
+            }
+        }
+    }
+
+    private fun openNotificationSettings() {
+        if (needsNotificationPermission()) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            )
+        } catch (throwable: Throwable) {
+            openUsageAccessSettings()
         }
     }
 
